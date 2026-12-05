@@ -33,12 +33,12 @@
                    location.href === 'about:srcdoc';
   if (!isPane && !isNested) return;
 
-  // Pane frames relay gestures coming from their srcdoc child up to Split View.
+    // Pane frames relay gestures coming from their srcdoc child up to Split View.
   if (isPane) {
     window.addEventListener('message', function (e) {
       const d = e.data;
       if (!d || e.source === window || e.source === window.parent) return;
-            if (d.splitViewMenu || d.splitViewTap || d.trinityOS_pair) {
+      if (d.splitViewMenu || d.splitViewTap || d.trinityOS_pair || d.trinityOS_dir || d.forecast) {
         try { window.parent.postMessage(d, '*'); } catch (err) { /* ignore */ }
       }
     });

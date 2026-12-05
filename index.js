@@ -330,17 +330,17 @@ Part tags: sections are cut at comment lines made of box-drawing characters arou
         },
         true
       );
-      // Messages from the framed pages (only our own message types; everything else is skipped)
-  window.addEventListener(
-    'message',
-    function (e) {
-      const d = e.data;
-      if (!d || typeof d !== 'object' || d.splitViewTap === true) return;
-      if (!(d.splitViewReady || d.splitViewMenu || d.trinityOS_pair || d.trinityOS_trade || d.pair)) return;
-      devLog('MSG', 'from ' + (e.origin || '?') + ' ' + JSON.stringify(d).slice(0, 200));
-    },
-    true
-  );
+        // Messages from the framed pages (only our own message types; everything else is skipped)
+      window.addEventListener(
+        'message',
+        function (e) {
+          const d = e.data;
+          if (!d || typeof d !== 'object' || d.splitViewTap === true) return;
+          if (!(d.splitViewReady || d.splitViewMenu || d.trinityOS_pair || d.trinityOS_dir || d.forecast || d.trinityOS_trade || d.pair)) return;
+          devLog('MSG', 'from ' + (e.origin || '?') + ' ' + JSON.stringify(d).slice(0, 200));
+        },
+        true
+      );
 
   // ════════ PANES: six fixed slots (min 1, max 6 shown). The layout decides which are visible. ════════
   const PANE_KEYS = ['top', 'bottom', 'third', 'fourth', 'fifth', 'sixth'];
@@ -5431,42 +5431,47 @@ Part tags: sections are cut at comment lines made of box-drawing characters arou
                     devLog('RELAY', 'no target pane for trade ' + tPair);
                     return;
                   }
-                  tTargets.forEach(function (other) {
-                    devLog('RELAY', 'TRADE ' + tradeMsg.direction + ' ' + tPair + ' ' + pane.key + ' -> ' + other.key);
-                    try {
-                      other.view.contentWindow.postMessage({ trinityOS_trade: { pair: tPair, amount: tAmt, direction: tradeMsg.direction } }, '*');
-                    } catch (e) {}
+                        tTargets.forEach(function (other) {
+                        devLog('RELAY', 'TRADE ' + tradeMsg.direction + ' ' + tPair + ' ' + pane.key + ' -> ' + other.key);
+                        try {
+                          other.view.contentWindow.postMessage({ trinityOS_trade: { pair: tPair, amount: tAmt, direction: tradeMsg.direction } }, '*');
+                        } catch (e) {}
+                      });
+                      return;
+                    }
+                    var rawPair = typeof data.trinityOS_pair === 'string' ? data.trinityOS_pair.trim() : '';
+                    var cleanPair = /^[A-Za-z0-9]{3,12}$/.test(rawPair) ? rawPair : '';
+                    var relayDir = String(data.forecast || data.trinityOS_dir || '').toUpperCase();
+                    var hasDir = relayDir === 'BUY' || relayDir === 'SELL';
+                    var relaySid = typeof data.sigId === 'string' && data.sigId && data.sigId.length <= 200 ? data.sigId : '';
+                    if (data.trinityOS_pair != null && !cleanPair) return;
+                    if (!cleanPair && !(hasDir && relaySid)) return;
+                    const relayKeys = visibleKeys();
+                    const targets = relayKeys
+                      .map(function (k) {
+                        return panes[k];
+                      })
+                      .filter(function (o) {
+                        return o !== pane && o.view && o.view.contentWindow;
+                      });
+                    if (!targets.length) {
+                      devLog('RELAY', 'no target pane for ' + (cleanPair || relayDir));
+                      return;
+                    }
+                    targets.forEach(function (other) {
+                      var relayMsg = {};
+                      if (cleanPair) relayMsg.trinityOS_pair = cleanPair;
+                      if (hasDir) {
+                        relayMsg.trinityOS_dir = relayDir;
+                        relayMsg.forecast = relayDir;
+                      }
+                      if (relaySid) relayMsg.sigId = relaySid;
+                      devLog('RELAY', (cleanPair || 'ACTIVE') + ' ' + pane.key + ' -> ' + other.key + (hasDir ? ' ' + relayDir : ''));
+                      try {
+                        other.view.contentWindow.postMessage(relayMsg, '*');
+                      } catch (e) {}
+                    });
                   });
-                  return;
-                }
-                const pair = data.trinityOS_pair;
-    if (typeof pair !== 'string' || !/^[A-Za-z0-9]{3,12}$/.test(pair.trim())) return; // Relay to the OTHER pane, whatever site it is (GitHub site, OlympTrade, ...).
-    const relayKeys = visibleKeys();
-    const targets = relayKeys
-      .map(function (k) {
-        return panes[k];
-      })
-      .filter(function (o) {
-        return o !== pane && o.view && o.view.contentWindow;
-      });
-    if (!targets.length) {
-      devLog('RELAY', 'no target pane for ' + pair);
-      return;
-    }
-        targets.forEach(function (other) {
-      var relayMsg = { trinityOS_pair: pair.trim() };
-      var relayDir = String(data.forecast || data.trinityOS_dir || '').toUpperCase();
-      if (relayDir === 'BUY' || relayDir === 'SELL') {
-        relayMsg.trinityOS_dir = relayDir;
-        relayMsg.forecast = relayDir;
-      }
-      if (typeof data.sigId === 'string' && data.sigId && data.sigId.length <= 200) relayMsg.sigId = data.sigId;
-      devLog('RELAY', pair.trim() + ' ' + pane.key + ' -> ' + other.key + (relayDir ? ' ' + relayDir : ''));
-      try {
-        other.view.contentWindow.postMessage(relayMsg, '*');
-      } catch (e) {}
-    });
-    });
             function fixPoCookies() {
         return new Promise(function (resolve) {
           try {

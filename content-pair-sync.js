@@ -453,21 +453,26 @@
             lastSwitchedAt = Date.now();
             return;
         }
-        if (IS_PO && poActiveIs(cleanPair, pairConfig)) {
+            if (IS_PO && poActiveIs(cleanPair, pairConfig)) {
             lastSwitchedPair = cleanPair;
             lastSwitchedAt = Date.now();
             return;
+          }
+          if (IS_QX && !qxBusy && qxActiveIs(qxAliasList(cleanPair, pairConfig))) {
+            lastSwitchedPair = cleanPair;
+            lastSwitchedAt = Date.now();
+            return;
+          }
+
+          lastSwitchedPair = cleanPair;
+          lastSwitchedAt = Date.now();
+          updateHUD(cleanPair);
+
+          if (IS_OT) switchOT(cleanPair, pairConfig);
+          else if (IS_PO) switchPO(cleanPair, pairConfig);
+          else if (IS_QX) switchQX(cleanPair, pairConfig);
+          else warn(`Unknown broker — cannot switch to ${cleanPair}.`);
         }
-
-        lastSwitchedPair = cleanPair;
-        lastSwitchedAt = Date.now();
-        updateHUD(cleanPair);
-
-        if (IS_OT)      switchOT(cleanPair, pairConfig);
-        else if (IS_PO) switchPO(cleanPair, pairConfig);
-        else if (IS_QX) switchQX(cleanPair, pairConfig);
-        else            warn(`Unknown broker — cannot switch to ${cleanPair}.`);
-    }
 
         var clipBlocked = false;
     async function checkClipboard() {
@@ -572,40 +577,40 @@
         }
     }
 
-    window.addEventListener('message', (event) => {
-        const tradeMsg = event.data?.trinityOS_trade;
-        if (tradeMsg) {
-            if (!TRADE_ORIGINS.includes(event.origin)) {
-                warn(`Trade message rejected from origin ${event.origin}`);
-                return;
-            }
-            runTrade(tradeMsg);
-            return;
+      window.addEventListener('message', (event) => {
+      const tradeMsg = event.data?.trinityOS_trade;
+      if (tradeMsg) {
+        if (!TRADE_ORIGINS.includes(event.origin)) {
+          warn(`Trade message rejected from origin ${event.origin}`);
+          return;
         }
-                const pair = event.data?.trinityOS_pair || event.data?.pair;
-            if (pair) {
-                const fc = String(event.data?.forecast || event.data?.trinityOS_dir || '').toUpperCase();
-                const sid = event.data?.sigId != null ? String(event.data.sigId).slice(0, 200) : '';
-                                                                if ((IS_QX || IS_OT || IS_PO) && (fc === 'BUY' || fc === 'SELL') && sid) {
-                                var tag = IS_QX ? 'QX' : (IS_OT ? 'OT' : 'PO');
-                                if (!TRADE_ORIGINS.includes(event.origin)) {
-                                    warn(`${tag} trade message rejected from origin ${event.origin}`);
-                                } else if (doneIds.has(sid)) {
-                                    warn(tag + ' signal already executed ' + sid);
-                                    return;
-                                } else {
-                                    if (doneIds.size > 500) doneIds.clear();
-                                    doneIds.add(sid);
-                                    log(`${tag} signal received: ${pair} ${fc} ${sid}`);
-                                    var od = { pair: pair.toString(), forecast: fc, sigId: sid, at: Date.now() };
-                                    if (IS_QX) queueQxTrade(od); else if (IS_OT) queueOtTrade(od); else queuePoTrade(od);
-                        return;
-                    }
-                }
-                log(`postMessage received: ${pair}`);
-                executeSwitch(pair.toString());
-            }
-        });
+        runTrade(tradeMsg);
+        return;
+      }
+      var pair = event.data?.trinityOS_pair || event.data?.pair || '';
+      var fc = String(event.data?.forecast || event.data?.trinityOS_dir || '').toUpperCase();
+      var sid = event.data?.sigId != null ? String(event.data.sigId).slice(0, 200) : '';
+      if ((IS_QX || IS_OT || IS_PO) && (fc === 'BUY' || fc === 'SELL') && sid) {
+        var tag = IS_QX ? 'QX' : (IS_OT ? 'OT' : 'PO');
+        if (!TRADE_ORIGINS.includes(event.origin)) {
+          warn(`${tag} trade message rejected from origin ${event.origin}`);
+        } else if (doneIds.has(sid)) {
+          warn(tag + ' signal already executed ' + sid);
+          return;
+        } else {
+          if (doneIds.size > 500) doneIds.clear();
+          doneIds.add(sid);
+          log(`${tag} signal received: ${pair || 'ACTIVE'} ${fc} ${sid}`);
+          var od = { pair: pair ? pair.toString() : '', forecast: fc, sigId: sid, at: Date.now() };
+          if (IS_QX) queueQxTrade(od); else if (IS_OT) queueOtTrade(od); else queuePoTrade(od);
+          return;
+        }
+      }
+      if (pair) {
+        log(`postMessage received: ${pair}`);
+        executeSwitch(pair.toString());
+      }
+    });
 
         var qxTradeChain = Promise.resolve();
         function qxAliasList(pairStr, pairConfig) {
@@ -632,31 +637,40 @@
             for (li = 0; li < ld.length; li++) if (qxVis(ld[li])) return 'loading';
             return '';
         }
-        async function runQxTrade(o) {
-            const cleanPair = String(o.pair || '').trim().toUpperCase();
-            const dir = o.forecast;
-            const pairConfig = PAIRS[cleanPair];
-            if (!pairConfig) { warn(`QX trade ignored: unknown pair ${cleanPair}`); return; }
-            if (dir !== 'BUY' && dir !== 'SELL') { warn(`QX trade ignored: bad direction ${dir}`); return; }
-            if (Date.now() - o.at > 20000) { warn(`QX trade skipped: signal too old ${cleanPair}`); return; }
-            if (Date.now() - (lastTradeByPair[cleanPair] || 0) < TRADE_COOLDOWN_MS) { warn('QX trade ignored: cooldown ' + cleanPair); return; }
-            const al = qxAliasList(cleanPair, pairConfig);
-            executeSwitch(cleanPair);
-            const settled = await waitFor(() => (typeof qxBusy === 'undefined' || !qxBusy) && qxActiveIs(al), 8000);
-            if (!settled) { warn(`QX trade aborted: ${cleanPair} is not the active pair`); return; }
-            await sleep(600);
-            if (!qxActiveIs(al)) { warn(`QX trade aborted: ${cleanPair} did not stay selected`); return; }
-            const sel = dir === 'BUY' ? 'button#trade-button-up' : 'button#trade-button-down';
-                        const btn = await waitFor(() => {
-                const b = document.querySelector(sel);
-                return b && !qxBtnProblem(b) ? b : null;
-            }, 10000);
-            if (!btn) { warn(`QX trade aborted: ${dir} button ${qxBtnProblem(document.querySelector(sel))}`); return; }
-            if (!qxActiveIs(al)) { warn(`QX trade aborted: pair changed before click ${cleanPair}`); return; }
-            btn.click();
-            lastTradeAt = Date.now();
-            lastTradeByPair[cleanPair] = lastTradeAt;
-            ok(`QX ${dir} clicked: ${cleanPair} (${o.sigId})`);
+          async function runQxTrade(o) {
+          var cleanPair = String(o.pair || '').trim().toUpperCase();
+          var dir = o.forecast;
+          var pairConfig = cleanPair ? PAIRS[cleanPair] : null;
+          var label = cleanPair || lastSwitchedPair || 'ACTIVE';
+          if (cleanPair && !pairConfig) { warn(`QX trade ignored: unknown pair ${cleanPair}`); return; }
+          if (dir !== 'BUY' && dir !== 'SELL') { warn(`QX trade ignored: bad direction ${dir}`); return; }
+          if (Date.now() - o.at > 20000) { warn(`QX trade skipped: signal too old ${label}`); return; }
+          if (Date.now() - (lastTradeByPair[label] || 0) < TRADE_COOLDOWN_MS) { warn('QX trade ignored: cooldown ' + label); return; }
+          var al = pairConfig ? qxAliasList(cleanPair, pairConfig) : null;
+          if (al) {
+            if ((typeof qxBusy === 'undefined' || !qxBusy) && qxActiveIs(al)) {
+              ok(`QX pair already selected, bypassing switch: ${cleanPair}`);
+            } else {
+              executeSwitch(cleanPair);
+              var settled = await waitFor(() => (typeof qxBusy === 'undefined' || !qxBusy) && qxActiveIs(al), 8000);
+              if (!settled) { warn(`QX trade aborted: ${cleanPair} is not the active pair`); return; }
+              await sleep(600);
+              if (!qxActiveIs(al)) { warn(`QX trade aborted: ${cleanPair} did not stay selected`); return; }
+            }
+          } else if (typeof qxBusy !== 'undefined' && qxBusy) {
+            await waitFor(() => !qxBusy, 4000);
+          }
+          var sel = dir === 'BUY' ? 'button#trade-button-up' : 'button#trade-button-down';
+          var btn = await waitFor(() => {
+            var b = document.querySelector(sel);
+            return b && !qxBtnProblem(b) ? b : null;
+          }, 10000);
+          if (!btn) { warn(`QX trade aborted: ${dir} button ${qxBtnProblem(document.querySelector(sel))}`); return; }
+          if (al && !qxActiveIs(al)) { warn(`QX trade aborted: pair changed before click ${cleanPair}`); return; }
+          btn.click();
+          lastTradeAt = Date.now();
+          lastTradeByPair[label] = lastTradeAt;
+          ok(`QX ${dir} clicked: ${label} (${o.sigId})`);
         }
                 function queueQxTrade(o) {
             qxTradeChain = qxTradeChain.then(function () { return runQxTrade(o); }).catch(function (e) {
@@ -677,31 +691,38 @@
             return '';
         }
 
-        async function runOtTrade(o) {
-            const cleanPair = String(o.pair || '').trim().toUpperCase();
-            const dir = o.forecast;
-            const pairConfig = PAIRS[cleanPair];
-            if (!pairConfig || !pairConfig.ot) { warn(`OT trade ignored: unknown pair or no tab selector ${cleanPair}`); return; }
-            if (dir !== 'BUY' && dir !== 'SELL') { warn(`OT trade ignored: bad direction ${dir}`); return; }
-            if (Date.now() - o.at > 20000) { warn(`OT trade skipped: signal too old ${cleanPair}`); return; }
-            if (Date.now() - (lastTradeByPair[cleanPair] || 0) < TRADE_COOLDOWN_MS) { warn('OT trade ignored: cooldown ' + cleanPair); return; }
-            const selSel = pairConfig.ot + '[data-selected="true"]';
-            executeSwitch(cleanPair);
-            const settled = await waitFor(() => document.querySelector(selSel), 8000);
-            if (!settled) { warn(`OT trade aborted: ${cleanPair} is not the selected asset`); return; }
-            await sleep(600);
-            if (!document.querySelector(selSel)) { warn(`OT trade aborted: ${cleanPair} did not stay selected`); return; }
-            const bsel = dir === 'BUY' ? UP_SEL : DOWN_SEL;
-            const btn = await waitFor(() => {
-                const b = document.querySelector(bsel);
-                return b && !otBtnProblem(b) ? b : null;
-            }, 10000);
-            if (!btn) { warn(`OT trade aborted: ${dir} button ${otBtnProblem(document.querySelector(bsel))}`); return; }
-            if (!document.querySelector(selSel)) { warn(`OT trade aborted: pair changed before click ${cleanPair}`); return; }
-            nativeClick(btn, 0.5);
-            lastTradeAt = Date.now();
-            lastTradeByPair[cleanPair] = lastTradeAt;
-            ok(`OT ${dir} clicked: ${cleanPair} (${o.sigId})`);
+          async function runOtTrade(o) {
+          var cleanPair = String(o.pair || '').trim().toUpperCase();
+          var dir = o.forecast;
+          var pairConfig = cleanPair ? PAIRS[cleanPair] : null;
+          var label = cleanPair || lastSwitchedPair || 'ACTIVE';
+          if (cleanPair && (!pairConfig || !pairConfig.ot)) { warn(`OT trade ignored: unknown pair or no tab selector ${cleanPair}`); return; }
+          if (dir !== 'BUY' && dir !== 'SELL') { warn(`OT trade ignored: bad direction ${dir}`); return; }
+          if (Date.now() - o.at > 20000) { warn(`OT trade skipped: signal too old ${label}`); return; }
+          if (Date.now() - (lastTradeByPair[label] || 0) < TRADE_COOLDOWN_MS) { warn('OT trade ignored: cooldown ' + label); return; }
+          var selSel = pairConfig ? (pairConfig.ot + '[data-selected="true"]') : '';
+          if (selSel) {
+            if (document.querySelector(selSel)) {
+              ok(`OT pair already selected, bypassing switch: ${cleanPair}`);
+            } else {
+              executeSwitch(cleanPair);
+              var settled = await waitFor(() => document.querySelector(selSel), 8000);
+              if (!settled) { warn(`OT trade aborted: ${cleanPair} is not the selected asset`); return; }
+              await sleep(600);
+              if (!document.querySelector(selSel)) { warn(`OT trade aborted: ${cleanPair} did not stay selected`); return; }
+            }
+          }
+          var bsel = dir === 'BUY' ? UP_SEL : DOWN_SEL;
+          var btn = await waitFor(() => {
+            var b = document.querySelector(bsel);
+            return b && !otBtnProblem(b) ? b : null;
+          }, 10000);
+          if (!btn) { warn(`OT trade aborted: ${dir} button ${otBtnProblem(document.querySelector(bsel))}`); return; }
+          if (selSel && !document.querySelector(selSel)) { warn(`OT trade aborted: pair changed before click ${cleanPair}`); return; }
+          nativeClick(btn, 0.5);
+          lastTradeAt = Date.now();
+          lastTradeByPair[label] = lastTradeAt;
+          ok(`OT ${dir} clicked: ${label} (${o.sigId})`);
         }
 
                 function queueOtTrade(o) {
@@ -733,34 +754,41 @@
             return '';
         }
 
-        async function runPoTrade(o) {
-            const cleanPair = String(o.pair || '').trim().toUpperCase();
-            const dir = o.forecast;
-            const pairConfig = PAIRS[cleanPair];
-            if (!pairConfig || !pairConfig.poLabel) { warn(`PO trade ignored: unknown pair or no label ${cleanPair}`); return; }
-            if (dir !== 'BUY' && dir !== 'SELL') { warn(`PO trade ignored: bad direction ${dir}`); return; }
-            if (Date.now() - o.at > 20000) { warn(`PO trade skipped: signal too old ${cleanPair}`); return; }
-            if (Date.now() - (lastTradeByPair[cleanPair] || 0) < TRADE_COOLDOWN_MS) { warn('PO trade ignored: cooldown ' + cleanPair); return; }
-            executeSwitch(cleanPair);
-            const settled = await waitFor(() => poActiveIs(cleanPair, pairConfig), 8000);
-            if (!settled) {
-                const cur = document.querySelector('.current-symbol');
+          async function runPoTrade(o) {
+          var cleanPair = String(o.pair || '').trim().toUpperCase();
+          var dir = o.forecast;
+          var pairConfig = cleanPair ? PAIRS[cleanPair] : null;
+          var label = cleanPair || lastSwitchedPair || 'ACTIVE';
+          if (cleanPair && (!pairConfig || !pairConfig.poLabel)) { warn(`PO trade ignored: unknown pair or no label ${cleanPair}`); return; }
+          if (dir !== 'BUY' && dir !== 'SELL') { warn(`PO trade ignored: bad direction ${dir}`); return; }
+          if (Date.now() - o.at > 20000) { warn(`PO trade skipped: signal too old ${label}`); return; }
+          if (Date.now() - (lastTradeByPair[label] || 0) < TRADE_COOLDOWN_MS) { warn('PO trade ignored: cooldown ' + label); return; }
+          if (cleanPair) {
+            if (poActiveIs(cleanPair, pairConfig)) {
+              ok(`PO pair already selected, bypassing switch: ${cleanPair}`);
+            } else {
+              executeSwitch(cleanPair);
+              var settled = await waitFor(() => poActiveIs(cleanPair, pairConfig), 8000);
+              if (!settled) {
+                var cur = document.querySelector('.current-symbol');
                 warn(`PO trade aborted: ${cleanPair} is not the active pair (page shows ${cur ? cur.textContent.trim() : 'nothing'})`);
                 return;
+              }
+              await sleep(600);
+              if (!poActiveIs(cleanPair, pairConfig)) { warn(`PO trade aborted: ${cleanPair} did not stay selected`); return; }
             }
-            await sleep(600);
-            if (!poActiveIs(cleanPair, pairConfig)) { warn(`PO trade aborted: ${cleanPair} did not stay selected`); return; }
-            const bsel = dir === 'BUY' ? '#put-call-buttons-chart-1 a.btn.btn-call' : '#put-call-buttons-chart-1 a.btn.btn-put';
-            const btn = await waitFor(() => {
-                const b = document.querySelector(bsel);
-                return b && !poBtnProblem(b) ? b : null;
-            }, 10000);
-            if (!btn) { warn(`PO trade aborted: ${dir} button ${poBtnProblem(document.querySelector(bsel))}`); return; }
-            if (!poActiveIs(cleanPair, pairConfig)) { warn(`PO trade aborted: pair changed before click ${cleanPair}`); return; }
-            btn.click();
-            lastTradeAt = Date.now();
-            lastTradeByPair[cleanPair] = lastTradeAt;
-            ok(`PO ${dir} clicked: ${cleanPair} (${o.sigId})`);
+          }
+          var bsel = dir === 'BUY' ? '#put-call-buttons-chart-1 a.btn.btn-call' : '#put-call-buttons-chart-1 a.btn.btn-put';
+          var btn = await waitFor(() => {
+            var b = document.querySelector(bsel);
+            return b && !poBtnProblem(b) ? b : null;
+          }, 10000);
+          if (!btn) { warn(`PO trade aborted: ${dir} button ${poBtnProblem(document.querySelector(bsel))}`); return; }
+          if (cleanPair && !poActiveIs(cleanPair, pairConfig)) { warn(`PO trade aborted: pair changed before click ${cleanPair}`); return; }
+          btn.click();
+          lastTradeAt = Date.now();
+          lastTradeByPair[label] = lastTradeAt;
+          ok(`PO ${dir} clicked: ${label} (${o.sigId})`);
         }
 
         function queuePoTrade(o) {
@@ -867,13 +895,13 @@
                 var ks = Object.keys(d).join(',');
                 if (!/trinity|pair|trade|splitView/i.test(ks)) return;
                 dgCount.rel++;
-                var s = '';
+                      var s = '';
                 try { s = JSON.stringify(d); } catch (e1) { s = '?'; }
-                                dgPush('MSG from ' + ev.origin + ' ' + s.slice(0, 300));
-                if (IS_QX && (d.trinityOS_pair || d.pair)) {
-                    var qf = String(d.forecast || d.trinityOS_dir || '').toUpperCase();
-                    var qs = d.sigId != null ? String(d.sigId).slice(0, 200) : '';
-                    dgPush('QX route: pair=' + (d.trinityOS_pair || d.pair) + ' dir=' + (qf || 'NONE') + ' sigId=' + (qs ? 'yes' : 'NONE') + ' origin=' + (TRADE_ORIGINS.indexOf(ev.origin) >= 0 ? 'OK' : 'REJECTED (' + ev.origin + ' not in ' + TRADE_ORIGINS.join('|') + ')') + ' dup=' + doneIds.has(qs) + ' => ' + (((qf === 'BUY' || qf === 'SELL') && qs) ? 'trade path' : 'switch only, no trade'));
+                dgPush('MSG from ' + ev.origin + ' ' + s.slice(0, 300));
+                if (IS_QX && (d.trinityOS_pair || d.pair || d.forecast || d.trinityOS_dir)) {
+                  var qf = String(d.forecast || d.trinityOS_dir || '').toUpperCase();
+                  var qs = d.sigId != null ? String(d.sigId).slice(0, 200) : '';
+                  dgPush('QX route: pair=' + (d.trinityOS_pair || d.pair || 'ACTIVE') + ' dir=' + (qf || 'NONE') + ' sigId=' + (qs ? 'yes' : 'NONE') + ' origin=' + (TRADE_ORIGINS.indexOf(ev.origin) >= 0 ? 'OK' : 'REJECTED (' + ev.origin + ' not in ' + TRADE_ORIGINS.join('|') + ')') + ' dup=' + doneIds.has(qs) + ' => ' + (((qf === 'BUY' || qf === 'SELL') && qs) ? 'trade path' : 'switch only, no trade'));
                 }
                 if (d.trinityOS_trade) {
                     var tp = String(d.trinityOS_trade.pair || '').trim().toUpperCase();
