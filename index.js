@@ -1445,38 +1445,38 @@ Part tags: sections are cut at comment lines made of box-drawing characters arou
         });
       });
     }
-        PANE_KEYS.forEach(function (k) {
-                        wirePane(panes[k]);
-                  });
-                  // Blank panes (about:blank) show the app color instead of white.
-                  (function blankPaneColor() {
-                    if (document.getElementById('blank-pane-style')) return;
-                    const bst = document.createElement('style');
-                    bst.id = 'blank-pane-style';
-                    bst.textContent =
-                      '#panesWrapper .pane iframe[src="about:blank"],#panesWrapper .pane iframe:not([src]){background:#000432!important;color-scheme:light!important}' +
-                      '#panesWrapper .pane:has(iframe[src="about:blank"]),#panesWrapper .pane:has(iframe:not([src])){background:#000432!important}';
-                    document.head.appendChild(bst);
-                  })();
-                  // Keep the + / - zoom buttons of every pane on screen, above the page, at any window size.
-    (function paneExtrasStyle() {
-      if (document.getElementById('pane-extras-style')) return;
-      const st = document.createElement('style');
-      st.id = 'pane-extras-style';
-            st.textContent =
-        '#panesWrapper .pane .zoom-controls{position:absolute!important;left:50%!important;right:auto!important;bottom:6px!important;transform:translateX(-50%)!important;z-index:60!important;display:flex!important;flex-direction:row!important;gap:3px!important;opacity:0.75!important;visibility:visible!important;pointer-events:auto!important}' +
-        '#panesWrapper .pane .zoom-btn{display:flex!important;align-items:center;justify-content:center;width:16px;height:16px;box-sizing:border-box;border-radius:50%;background:rgba(0,4,50,0.82);color:#fff;border:1px solid rgba(255,255,255,0.45);font:600 12px/1 system-ui,sans-serif;padding:0;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation}' +
-        '#panesWrapper .pane .zoom-btn:active{background:#fff;color:#000432}' +
-        '#panesWrapper .pane .zoom-btn svg{width:9px!important;height:9px!important}' +
-                '#panesWrapper .pane-swap{display:inline-flex;align-items:center;justify-content:center}' +
-        '#panesWrapper .pane-swap:disabled{opacity:0.35}' +
-                '#frame.panes-only > .cr-strip,#frame.panes-only > #taskbarMain,#frame.panes-only > #bmBar,#frame.panes-only > #devBottomBar{display:none!important}' +
-                '#panesWrapper .pane .zpo.on{background:#fff;color:#000432}';
-              panesWrapper.addEventListener('click', function (e) {
-                const b = e.target && e.target.closest ? e.target.closest('.zpo') : null;
-                if (!b) return;
-                e.stopPropagation();
-                const on = frame.classList.toggle('panes-only');
+                PANE_KEYS.forEach(function (k) {
+                            wirePane(panes[k]);
+                      });
+                      // Blank panes (about:blank) show the app color instead of white.
+                      (function blankPaneColor() {
+                        if (document.getElementById('blank-pane-style')) return;
+                        const bst = document.createElement('style');
+                        bst.id = 'blank-pane-style';
+                        bst.textContent =
+                          '#panesWrapper .pane iframe[src="about:blank"],#panesWrapper .pane iframe:not([src]){background:var(--app-bg,#ede7f6)!important;color-scheme:light!important}' +
+                          '#panesWrapper .pane:has(iframe[src="about:blank"]),#panesWrapper .pane:has(iframe:not([src])){background:var(--app-bg,#ede7f6)!important}';
+                        document.head.appendChild(bst);
+                      })();
+                      // Keep the + / - zoom buttons of every pane on screen, above the page, at any window size.
+        (function paneExtrasStyle() {
+          if (document.getElementById('pane-extras-style')) return;
+          const st = document.createElement('style');
+          st.id = 'pane-extras-style';
+                st.textContent =
+            '#panesWrapper .pane .zoom-controls{position:absolute!important;left:50%!important;right:auto!important;bottom:6px!important;transform:translateX(-50%)!important;z-index:60!important;display:flex!important;flex-direction:row!important;gap:3px!important;opacity:0.75!important;visibility:visible!important;pointer-events:auto!important}' +
+            '#panesWrapper .pane .zoom-btn{display:flex!important;align-items:center;justify-content:center;width:16px;height:16px;box-sizing:border-box;border-radius:50%;background:rgba(243,238,252,0.92);color:#2a184a;border:1px solid rgba(124,77,255,0.45);font:600 12px/1 system-ui,sans-serif;padding:0;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation}' +
+            '#panesWrapper .pane .zoom-btn:active{background:#7c4dff;color:#ffffff}' +
+            '#panesWrapper .pane .zoom-btn svg{width:9px!important;height:9px!important}' +
+                    '#panesWrapper .pane-swap{display:inline-flex;align-items:center;justify-content:center}' +
+            '#panesWrapper .pane-swap:disabled{opacity:0.35}' +
+                    '#frame.panes-only > .cr-strip,#frame.panes-only > #taskbarMain,#frame.panes-only > #bmBar,#frame.panes-only > #devBottomBar{display:none!important}' +
+                    '#panesWrapper .pane .zpo.on{background:#7c4dff;color:#ffffff}';
+                  panesWrapper.addEventListener('click', function (e) {
+                    const b = e.target && e.target.closest ? e.target.closest('.zpo') : null;
+                    if (!b) return;
+                    e.stopPropagation();
+                    const on = frame.classList.toggle('panes-only');
                 PANE_KEYS.forEach(function (k) {
                   const z = panes[k].container.querySelector('.zpo');
                   if (!z) return;

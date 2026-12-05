@@ -712,29 +712,29 @@
       }
       .mgr-msg.err { color: #ffb4b4; }
 
-      /* ══════════════════════════════════════════════════════════════
+            /* ══════════════════════════════════════════════════════════════
          LIGHT · NEOMORPHIC THEME  (overrides everything above)
          Tweak --bg, --neo-hi, --neo-lo and --accent to re-tint it.
          ══════════════════════════════════════════════════════════════ */
       :root {
-                color-scheme: dark;
+                color-scheme: light;
         --bg: var(--app-bg);
-        --panel: var(--app-bg);
-        --elev: var(--app-bg);
-        --scrim: rgba(0, 4, 50, 0.85);
-        --toast-bg: var(--app-bg);
-        --line: #ffffff;
-        --line-dim: rgba(255, 255, 255, 0.55);
-        --text: #ffffff;
-        --text-dim: rgba(255, 255, 255, 0.6);
-        --accent: #ffffff;
-        --accent-soft: rgba(255, 255, 255, 0.35);
-        --accent-bg: rgba(255, 255, 255, 0.10);
-        --accent-bg-strong: rgba(255, 255, 255, 0.18);
-        --on-accent: var(--app-bg);
+        --panel: #f3eefc;
+        --elev: #f7f4fe;
+        --scrim: rgba(42, 24, 74, 0.35);
+        --toast-bg: #f3eefc;
+        --line: #b79fe0;
+        --line-dim: rgba(94, 71, 134, 0.35);
+        --text: #2a184a;
+        --text-dim: #5e4786;
+        --accent: #7c4dff;
+        --accent-soft: rgba(124, 77, 255, 0.35);
+        --accent-bg: rgba(124, 77, 255, 0.10);
+        --accent-bg-strong: rgba(124, 77, 255, 0.20);
+        --on-accent: #ffffff;
           --danger: #d64550;
           --neo-hi: #ffffff;
-          --neo-lo: #a3b1c6;
+          --neo-lo: #c9b7e8;
           --raise:    0 0 0 1px var(--line);
           --raise-sm: 0 0 0 1px var(--line);
           --inset:    0 0 0 1px var(--line);
@@ -2581,16 +2581,139 @@
       #devBottomBar #dev-btn-log, #devBottomBar #dev-control-bar #dev-btn-log { display: none !important; }
     /* log button stays hidden (must beat the .dev-btn display rule above) */
     #devBottomBar #dev-btn-log, #devBottomBar #dev-control-bar #dev-btn-log { display: none !important; }
-  #frame .bb-tab:hover { background: var(--ap-hover) !important; }
+    #frame .bb-tab:hover { background: var(--ap-hover) !important; }
   #frame .bb-tab.active, #frame .bb-tab.active:hover { background: var(--ap-bar) !important; }
     #frame .bb-tab.active::before, #frame .bb-tab.active::after { display: none !important; }
   /* bottom bar: the text input gets its border back */
-  #devBottomBar #dev-control-bar #dev-instruction { box-sizing: border-box !important; height: 32px !important; margin: 0 8px !important; padding: 0 10px !important; border: 2px solid #ffffff !important; border-radius: 6px !important; }
-  #devBottomBar #dev-control-bar #dev-instruction:focus { border-color: #8ab4f8 !important; }
+  #devBottomBar #dev-control-bar #dev-instruction { box-sizing: border-box !important; height: 32px !important; margin: 0 8px !important; padding: 0 10px !important; border: 2px solid #b79fe0 !important; border-radius: 6px !important; }
+  #devBottomBar #dev-control-bar #dev-instruction:focus { border-color: #7c4dff !important; }
     /* slimmer tab bar */
     #frame .cr-strip { flex: 0 0 34px !important; height: 34px !important; }
     #frame .bb-tabbar { height: 34px !important; }
     #frame .bb-tab, #frame .bb-tab:hover, #frame .bb-tab.active, #frame .bb-tab.active:hover { height: 34px !important; }
+
+  /* LIGHT PURPLE THEME */
+  :root {
+    color-scheme: light;
+    --app-bg: #ede7f6;
+    --ap-strip: #ddd1f2;
+    --ap-bar: #f3eefc;
+    --ap-omni: #e5dcf7;
+    --ap-hover: #d3c3ee;
+    --th-frame: #f3eefc;
+    --th-omni: #e5dcf7;
+    --glass: rgba(243, 238, 252, 0.90);
+    --glass-strong: rgba(235, 226, 251, 0.96);
+    --glass-line: rgba(124, 77, 255, 0.28);
+    --glass-pop: rgba(247, 244, 254, 0.97);
+  }
+  #frame {
+    --cr-frame: var(--ap-strip);
+    --cr-bar: var(--ap-bar);
+    --cr-omni: var(--ap-omni);
+    --cr-text: #2a184a;
+    --cr-icon: #4e3775;
+    background: var(--ap-strip) !important;
+  }
+  html, body { background: var(--app-bg) !important; color: #2a184a !important; }
+  .pane iframe { background: var(--app-bg); }
+  .panes-wrapper:not(.solo) .pane-body { border-left: 1px solid #c9b7e8; }
+  .divider::before { background: #c9b7e8; }
+  .divider:hover::before, .divider.active::before { background: #7c4dff; }
+
+  #frame .cr-strip { background: var(--ap-strip) !important; border-color: var(--ap-strip) !important; }
+  #frame #tabBar .bb-tab { background: var(--ap-strip) !important; color: #4e3775 !important; }
+  #frame #tabBar .bb-tab:hover { background: var(--ap-hover) !important; color: #2a184a !important; }
+  #frame #tabBar .bb-tab.active, #frame #tabBar .bb-tab.active:hover { background: var(--ap-bar) !important; color: #2a184a !important; }
+  #frame .bb-tab-x, #frame .bb-tab-new { color: #4e3775 !important; }
+  #frame .bb-tab-x:hover, #frame .bb-tab-new:hover { background: rgba(124, 77, 255, 0.16) !important; color: #2a184a !important; }
+  #frame .bb-tab.sel { background: #cfc0ee !important; box-shadow: inset 0 0 0 1px #7c4dff !important; }
+  #frame .bb-group { border-color: #b79fe0 !important; background: rgba(124, 77, 255, 0.12) !important; color: #2a184a !important; }
+  #frame .bb-group:hover { background: rgba(124, 77, 255, 0.22) !important; }
+  #frame .bb-selbtn { background: #7c4dff !important; border-color: #7c4dff !important; color: #ffffff !important; }
+
+  #frame #taskbarMain { background: var(--ap-bar) !important; border-bottom: 1px solid #d5c6ee !important; }
+  #frame #taskbarMain .bb-half > .bb-btn,
+  #frame .bb-omni .bb-btn,
+  #frame #splitBtn,
+  #frame #cxBtn,
+  #frame #themeBtn,
+  #frame .cr-profile,
+  #frame .cr-menu { color: #4e3775 !important; }
+  #frame #taskbarMain .bb-half > .bb-btn:hover,
+  #frame .bb-omni .bb-btn:hover,
+  #frame #splitBtn:hover,
+  #frame #cxBtn:hover,
+  #frame #themeBtn:hover,
+  #frame .cr-profile:hover,
+  #frame .cr-menu:hover { background: rgba(124, 77, 255, 0.14) !important; color: #2a184a !important; }
+  #frame #taskbarMain .bb-omni,
+  #frame #taskbarMain .bb-omni:hover { background: var(--ap-omni) !important; }
+  #frame #taskbarMain .bb-omni:hover:not(:focus-within) { background: #dcd0f4 !important; }
+  #frame #taskbarMain .bb-omni:focus-within { background: #ffffff !important; box-shadow: 0 0 0 2px #7c4dff !important; }
+  #frame #taskbarMain .bb-omni input { color: #2a184a !important; }
+  #frame #taskbarMain .bb-omni input::placeholder { color: #6e5796 !important; }
+
+  #frame #bmBar { background: var(--ap-bar) !important; border-color: #d5c6ee !important; border-bottom: 1px solid #d5c6ee !important; }
+  #frame #bmBar .bb-mark { color: #2a184a !important; }
+  #frame #bmBar .bb-mark:hover { background: rgba(124, 77, 255, 0.14) !important; }
+  #frame #bmBar .bb-mark-x,
+  #frame #bmBar .bb-allmarks svg,
+  #frame #bmBar .bb-foldmark svg { color: #5e4786 !important; }
+
+  #devBottomBar.taskbar { background: var(--ap-bar) !important; border-top: 1px solid #d5c6ee !important; color: #2a184a !important; }
+  #devBottomBar .dev-btn, #devBottomBar #dev-btn-link { color: #3c2666 !important; }
+  #devBottomBar .dev-btn:hover, #devBottomBar #dev-btn-link:hover { background: var(--ap-hover) !important; color: #2a184a !important; }
+  #devBottomBar #dev-control-bar #dev-instruction { background: #ffffff !important; color: #2a184a !important; border: 2px solid #b79fe0 !important; }
+  #devBottomBar #dev-control-bar #dev-instruction::placeholder { color: #7a65a3 !important; }
+  #devBottomBar #dev-control-bar #dev-instruction:focus { border-color: #7c4dff !important; }
+  #devBottomBar .dev-toggles label { color: #3c2666 !important; }
+  #devBottomBar .dev-toggles input[type="checkbox"] { border-color: #6c47b8 !important; background-color: #ffffff !important; }
+  #devBottomBar .dev-toggles input[type="checkbox"]:checked { background-color: #7c4dff !important; border-color: #7c4dff !important; }
+
+  .pane-bar { background: var(--ap-bar) !important; color: #2a184a !important; border-top: 1px solid #d5c6ee !important; }
+  .pane.focus .pane-bar { background: var(--ap-omni) !important; box-shadow: inset 0 2px 0 #7c4dff !important; }
+  .mgr-card, .tile-menu, .sp-pop, .bb-sugg, #frame #cxPanel, #dev-err-popup, .type-peek, #dev-toast, .fs-toast, .th-toast {
+    background: #f7f4fe !important;
+    color: #2a184a !important;
+    border: 1px solid #c9b7e8 !important;
+    box-shadow: 0 10px 30px rgba(42, 24, 74, 0.18) !important;
+  }
+  .bb-sugg .bb-sg, .bb-sugg .bb-sg-main { color: #2a184a !important; }
+  .bb-sugg .bb-sg-sub { color: #6e5796 !important; }
+  .bb-sugg .bb-sg-ico { color: #5e4786 !important; }
+  .bb-sugg .bb-sg:hover, .bb-sugg .bb-sg.sel { background: #e5dcf7 !important; }
+  .mgr-tile { background: #ede7f6 !important; color: #2a184a !important; border: 1px solid #c9b7e8 !important; }
+  .mgr-tile:hover { background: #e0d4f5 !important; }
+  .mgr-tile.is-active, .mgr-tile.is-active:hover { background: #7c4dff !important; color: #ffffff !important; border-color: #7c4dff !important; }
+  .mgr-tile.no-ico .mgr-code { background: #e3d9f5 !important; border-color: #b79fe0 !important; color: #3c2666 !important; }
+  .mgr-url, .mgr-foot { color: #6e5796 !important; }
+  .mgr-in { background: #ffffff !important; color: #2a184a !important; border-color: #b79fe0 !important; }
+  .mgr-btn { color: #2a184a !important; border-color: #b79fe0 !important; }
+  .mgr-btn.primary { border-color: #7c4dff !important; color: #6534e6 !important; }
+  .mgr-btn.danger { border-color: #d64550 !important; color: #c62828 !important; }
+  .mgr-msg.err { color: #c62828 !important; }
+  .sp-seg button.on, .sp-leaf { color: #2a184a !important; }
+
+  html body .bm-bubble, html body .bm-dlg, html body .bm-menu, html body .bm-mgr, html body .bm-top {
+    background: #f7f4fe !important;
+    color: #2a184a !important;
+    border-color: #c9b7e8 !important;
+  }
+  html body .bm-lbl, html body .bm-item-url, html body .bm-empty { color: #6e5796 !important; }
+  html body .bm-in, html body .bm-sel, html body .bm-search { background: #ffffff !important; color: #2a184a !important; border-color: #b79fe0 !important; }
+  html body .bm-in:focus, html body .bm-sel:focus, html body .bm-search:focus-within { outline-color: #7c4dff !important; border-color: #7c4dff !important; }
+  html body .bm-sel option { background: #f7f4fe !important; color: #2a184a !important; }
+  html body .bm-search-in, html body .bm-top-btn, html body .bm-item-more, html body .bm-side-item, html body .bm-list-head, html body .bm-menu-item { color: #2a184a !important; }
+  html body .bm-btn { background: #ede7f6 !important; color: #2a184a !important; border-color: #b79fe0 !important; }
+  html body .bm-btn:hover, html body .bm-top-btn:hover, html body .bm-item-more:hover, html body .bm-side-item:hover, html body .bm-item:hover, html body .bm-item:focus, html body .bm-menu-item:hover { background: #e3d9f5 !important; }
+  html body .bm-btn.primary { background: #7c4dff !important; color: #ffffff !important; border-color: #7c4dff !important; }
+  html body .bm-btn.primary:hover { background: #6938eb !important; }
+  html body .bm-side-item.sel { background: #d5c6ee !important; color: #2a184a !important; }
+  html body .bm-item-ico { background: #7c4dff !important; color: #ffffff !important; }
+  html body .bm-menu-item:disabled { color: rgba(42, 24, 74, 0.4) !important; }
+  html body .bm-menu-sep { background: #d5c6ee !important; }
+  html body .bm-dlg-back { background: rgba(42, 24, 74, 0.35) !important; }
   </style><script src="theme.js"></script>
           </head>
     <body>

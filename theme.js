@@ -5,11 +5,11 @@
   'use strict';
 
     var KEY = 'split-view:theme'; // sync test
-  var DEFAULT_BG = '#000432';
+  var DEFAULT_BG = '#ede7f6';
 
   // Chrome's "Customize Chrome" colors, in the same order
   var THEMES = [
-    { id: 'default', name: 'Default', bg: DEFAULT_BG },
+    { id: 'default', name: 'Light Purple', bg: DEFAULT_BG },
     { id: 'grey',    name: 'Grey',       base: '#4a4a4a' },
     { id: 'steel',   name: 'Steel blue', base: '#274e86' },
     { id: 'slate',   name: 'Slate',      base: '#3b4864' },
