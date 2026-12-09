@@ -1008,3 +1008,18 @@
         border-color: var(--neon-green) !important;
         color: #120424 !important;
       }
+
+/* HANDS_FREE_NUTS_BAR: keep only #dev-instruction + #dev-btn-voice visible */
+#dev-control-bar #dev-btn-link,
+#dev-control-bar label:has(#dev-inc-user),
+#dev-control-bar label:has(#dev-inc-prompt),
+#dev-control-bar label:has(#dev-inc-source),
+#dev-control-bar label:has(#dev-inc-lite),
+#dev-control-bar #dev-btn-payload,
+#dev-control-bar #dev-btn-auto,
+#dev-control-bar #dev-btn-nuts,
+#dev-control-bar #dev-btn-paste,
+#dev-control-bar #dev-btn-log,
+#dev-control-bar #dev-btn-push,
+#dev-control-bar #dev-btn-keys,
+#dev-control-bar #dev-btn-botbar { display: none !important; }

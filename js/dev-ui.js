@@ -577,6 +577,19 @@
         devGhToken(true);
       }
     });
+          /* HANDS_FREE_NUTS_DEFAULT */
+          devAuto = true;
+          devNuts = true;
+          window.__nutsMode = true;
+          try {
+            localStorage.setItem('split-view:dev-auto', 'true');
+            sessionStorage.setItem('split-view:dev-nuts', '1');
+          } catch (e) {}
+          ['dev-inc-user', 'dev-inc-prompt', 'dev-inc-source', 'dev-inc-lite'].forEach(function (cid) {
+            var cb = document.getElementById(cid);
+            if (cb) cb.checked = true;
+          });
+
                 paintAuto();
           paintNuts();
           devUndoUi();
