@@ -683,13 +683,14 @@
   }
 
   async function applyAndPush(replyText) {
-    var blocks = parsePatch(replyText);
-    if (!blocks.length) return false;
+    /* DRVBOT_ATOMIC_GH_PUSH */
     loopStage = 'pushing';
-    setStatus('⬆ Applying ' + blocks.length + ' block(s)...');
-
     var staged = {};
     try {
+      var blocks = parsePatch(replyText);
+      if (!blocks.length) return false;
+      setStatus('\u2B06 Applying ' + blocks.length + ' block(s)...');
+
       for (var i = 0; i < blocks.length; i++) {
         var b = blocks[i];
         if (!b.path || b.path.indexOf('..') >= 0 || BOT_PROTECTED.test(b.path)) {
@@ -705,7 +706,7 @@
 
       var changedPaths = Object.keys(staged).filter(function (fp) { return staged[fp] !== files[fp]; });
       if (!changedPaths.length) {
-        setStatus('ℹ Patch changed nothing', 'ok');
+        setStatus('\u2139 Patch changed nothing', 'ok');
         return false;
       }
       for (var v = 0; v < changedPaths.length; v++) {
@@ -713,31 +714,49 @@
       }
 
       var c = getCfg();
+      if (!c.token) throw new Error('Missing GitHub token');
+      setStatus('\u2B06 Pushing ' + changedPaths.length + ' file(s) to ' + c.repo + '...');
+
+      var ref = await ghFetch('/repos/' + c.repo + '/git/ref/heads/' + encodeURIComponent(c.branch));
+      var headSha = ref.object.sha;
+      var headCommit = await ghFetch('/repos/' + c.repo + '/git/commits/' + headSha);
+      var entries = changedPaths.map(function (fp) {
+        return { path: fp, mode: '100644', type: 'blob', content: staged[fp].replace(/\r\n/g, '\n') };
+      });
+      var newTree = await ghFetch('/repos/' + c.repo + '/git/trees', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ base_tree: headCommit.tree.sha, tree: entries })
+      });
+      var msg = 'EXT OS Direct Patch: ' + changedPaths.slice(0, 5).join(', ') +
+        (changedPaths.length > 5 ? ' +' + (changedPaths.length - 5) + ' more' : '');
+      var commit = await ghFetch('/repos/' + c.repo + '/git/commits', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: msg, tree: newTree.sha, parents: [headSha] })
+      });
+      await ghFetch('/repos/' + c.repo + '/git/refs/heads/' + encodeURIComponent(c.branch), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sha: commit.sha })
+      });
+
+      var treeShas = {};
+      if (newTree && Array.isArray(newTree.tree)) {
+        newTree.tree.forEach(function (it) { if (it && it.path && it.sha) treeShas[it.path] = it.sha; });
+      }
       for (var p = 0; p < changedPaths.length; p++) {
         var fp = changedPaths[p];
-        setStatus('⬆ Pushing ' + fp + ' to GitHub...');
-        var body = {
-          message: 'EXT OS Direct Patch: ' + fp,
-          content: utf8ToB64(staged[fp]),
-          branch: c.branch
-        };
-        if (shas[fp]) body.sha = shas[fp];
-        var res = await ghFetch('/repos/' + c.repo + '/contents/' + fp.split('/').map(encodeURIComponent).join('/'), {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        });
-        var newSha = (res && res.content && res.content.sha) ? res.content.sha : shas[fp];
         files[fp] = staged[fp];
-        shas[fp] = newSha;
-        await dbPut({ path: fp, sha: newSha, content: staged[fp] });
+        if (treeShas[fp]) shas[fp] = treeShas[fp];
+        await dbPut({ path: fp, sha: shas[fp] || '', content: staged[fp] });
       }
 
       rebuildIndex();
-      setStatus('✅ Pushed ' + changedPaths.length + ' file(s) — Render deploying', 'ok');
+      setStatus('\u2705 Pushed ' + changedPaths.length + ' file(s) (' + commit.sha.slice(0, 7) + ') - Render deploying', 'ok');
       return true;
     } catch (e) {
-      setStatus('⚠ Patch failed: ' + String((e && e.message) || e).slice(0, 65), 'err');
+      setStatus('\u26A0 Patch failed: ' + String((e && e.message) || e).slice(0, 65), 'err');
       return false;
     } finally {
       loopStage = 'idle';
@@ -796,12 +815,17 @@
       }
     }
 
-    function runLoop(promptText) {
-      if (loopStage === 'pushing') { setStatus('⏳ Patch push already running...', 'err'); return; }
+    async function runLoop(promptText) {
+      /* DRVBOT_AUTO_SYNC_LOOP */
+      if (loopStage === 'pushing') { setStatus('\u23F3 Patch push already running...', 'err'); return; }
       var q = String(promptText || (inp && inp.value) || '').trim();
       if (!q) { setStatus('Enter or speak a prompt first', 'err'); return; }
+      if (getCfg().token) {
+        setStatus('\u21BB Syncing latest DRVBOT...');
+        await sync(false);
+      }
       var avail = botEditablePaths();
-      if (!avail.length) { setStatus('No cached files — tap \u21BB Sync first', 'err'); return; }
+      if (!avail.length) { setStatus('No DRVBOT files synced - check GitHub token', 'err'); return; }
       if (inp) inp.value = q;
       loopInstruction = q;
       lastReplySig = '';
