@@ -1524,109 +1524,76 @@
   });
 })();
 
-/* EXTOS_CENTER_FLOAT_MIC_JS_START */
+/* EXTOS_TOPBAR_MIC_JS_START */
 ;(function () {
-  if (window.__extCenterMicInit) return;
-  window.__extCenterMicInit = true;
-  var POS_KEY = 'extos-float-mic-pos-center';
+  if (window.__extTopbarMicInit) return;
+  window.__extTopbarMicInit = true;
 
-  function clamp(v, min, max) {
-    return Math.max(min, Math.min(max, v));
+  function findMicBtn() {
+    return (
+      document.getElementById('btn-gemini-live') ||
+      document.getElementById('btn-eai-voice') ||
+      document.querySelector('[id*="gemini-live" i], [id*="voice-live" i], button[title*="Gemini Live" i]')
+    );
   }
 
-  function applyPos(btn, pos) {
-    if (!pos || typeof pos.x !== 'number' || typeof pos.y !== 'number') return;
-    var w = btn.offsetWidth || 52;
-    var h = btn.offsetHeight || 52;
-    var x = clamp(pos.x, 6, Math.max(6, window.innerWidth - w - 6));
-    var y = clamp(pos.y, 6, Math.max(6, window.innerHeight - h - 6));
-    btn.style.setProperty('left', Math.round(x) + 'px', 'important');
-    btn.style.setProperty('top', Math.round(y) + 'px', 'important');
-    btn.style.setProperty('right', 'auto', 'important');
-    btn.style.setProperty('bottom', 'auto', 'important');
-    btn.style.setProperty('transform', 'none', 'important');
+  function findFsBtn() {
+    var selectors = [
+      '#taskbarMain .fs-btn',
+      '#topBar .fs-btn',
+      '.fs-btn',
+      '#fsBtn',
+      '#btn-fs',
+      'button[title*="full" i]',
+      'button[aria-label*="full" i]'
+    ];
+    for (var i = 0; i < selectors.length; i++) {
+      var list = document.querySelectorAll(selectors[i]);
+      for (var j = 0; j < list.length; j++) {
+        var el = list[j];
+        if (!el || !el.parentElement) continue;
+        var r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) return el;
+      }
+    }
+    return document.querySelector('.fs-btn, #fsBtn, #btn-fs, button[title*="full" i], button[aria-label*="full" i]');
   }
 
-  function loadPos() {
+  var mounting = false;
+  function mountTopbarMic() {
+    if (mounting) return;
+    var mic = findMicBtn();
+    var fs = findFsBtn();
+    if (!mic || !fs || !fs.parentElement) return;
+    mounting = true;
     try {
-      var raw = localStorage.getItem(POS_KEY);
-      return raw ? JSON.parse(raw) : null;
-    } catch (e) {
-      return null;
+      mic.classList.remove('ext-float-mic', 'ext-dragging');
+      mic.classList.add('ext-topbar-mic');
+      mic.style.removeProperty('left');
+      mic.style.removeProperty('top');
+      mic.style.removeProperty('right');
+      mic.style.removeProperty('bottom');
+      mic.style.removeProperty('transform');
+      if (!mic.innerHTML.trim()) {
+        mic.textContent = '\uD83C\uDF99';
+      }
+      if (mic.parentElement !== fs.parentElement || mic.nextElementSibling !== fs) {
+        fs.parentElement.insertBefore(mic, fs);
+      }
+    } finally {
+      mounting = false;
     }
   }
 
-  function mountFloatMic() {
-    var btn = document.getElementById('btn-gemini-live');
-    if (!btn || !document.body) return;
-    if (btn.parentElement !== document.body) {
-      document.body.appendChild(btn);
-    }
-    btn.classList.add('ext-float-mic');
-    if (btn.__extCenterMicBound) return;
-    btn.__extCenterMicBound = true;
-
-    applyPos(btn, loadPos());
-
-    var startX = 0, startY = 0, origX = 0, origY = 0;
-    var dragging = false, moved = false, suppressClickUntil = 0;
-
-    btn.addEventListener('pointerdown', function (e) {
-      if (e.button && e.button !== 0) return;
-      var r = btn.getBoundingClientRect();
-      startX = e.clientX;
-      startY = e.clientY;
-      origX = r.left;
-      origY = r.top;
-      dragging = true;
-      moved = false;
-      try { btn.setPointerCapture(e.pointerId); } catch (err) {}
-    });
-
-    btn.addEventListener('pointermove', function (e) {
-      if (!dragging) return;
-      var dx = e.clientX - startX;
-      var dy = e.clientY - startY;
-      if (!moved && Math.hypot(dx, dy) < 8) return;
-      moved = true;
-      btn.classList.add('ext-dragging');
-      applyPos(btn, { x: origX + dx, y: origY + dy });
-    });
-
-    function finishDrag(e) {
-      if (!dragging) return;
-      dragging = false;
-      btn.classList.remove('ext-dragging');
-      try { btn.releasePointerCapture(e.pointerId); } catch (err) {}
-      if (moved) {
-        suppressClickUntil = Date.now() + 350;
-        var r = btn.getBoundingClientRect();
-        try { localStorage.setItem(POS_KEY, JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) })); } catch (err) {}
-      }
-    }
-
-    btn.addEventListener('pointerup', finishDrag);
-    btn.addEventListener('pointercancel', finishDrag);
-    btn.addEventListener('click', function (e) {
-      if (Date.now() < suppressClickUntil) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-      }
-    }, true);
-
-    window.addEventListener('resize', function () {
-      applyPos(btn, loadPos());
-    });
-  }
-
-  mountFloatMic();
+  mountTopbarMic();
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', mountFloatMic);
+    document.addEventListener('DOMContentLoaded', mountTopbarMic);
   }
-  window.addEventListener('load', mountFloatMic);
+  window.addEventListener('load', mountTopbarMic);
+  setInterval(mountTopbarMic, 1200);
   try {
-    var mo = new MutationObserver(mountFloatMic);
+    var mo = new MutationObserver(mountTopbarMic);
     mo.observe(document.documentElement, { childList: true, subtree: true });
   } catch (e) {}
 })();
-/* EXTOS_CENTER_FLOAT_MIC_JS_END */
+/* EXTOS_TOPBAR_MIC_JS_END */
