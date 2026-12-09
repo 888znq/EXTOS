@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Split View</title>
+<link rel="stylesheet" href="css/browser-bars.css">
+<link rel="stylesheet" href="css/dev-workspace.css">
+<link rel="stylesheet" href="css/site-manager.css">
+<link rel="stylesheet" href="css/theme-overrides.css">
+<script src="theme.js"></script>
+<script src="extos-chrome-shim.js"></script>
+</head>
+    <body>
+
+  <div class="app">
+    <div class="frame" id="frame">
+      <div class="cr-strip"><button class="cr-tabsearch" id="crTabSearch" type="button" title="Search tabs" aria-label="Search tabs"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="bb-tabbar" id="tabBar" role="tablist" aria-label="Tabs"></div></div>
+            <div class="taskbar" id="taskbarMain">
+            <div class="taskbar-left" id="taskbarLeft">
+            <div class="bb-navrow" id="navRow" style="grid-template-columns:1fr">
+              <div class="bb-half" style="flex:1 1 100%;max-width:none;width:100%">
+                                <button class="bb-btn" id="navPane" type="button" title="Target pane: Top" aria-label="Target pane" hidden style="display:none">T</button>
+                <button class="bb-btn" id="navBack" type="button" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg></button>
+                <button class="bb-btn" id="navFwd" type="button" title="Forward" aria-label="Forward"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/></svg></button>
+                <button class="bb-btn" id="navReload" type="button" title="Reload" aria-label="Reload"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg></button>
+                <div class="bb-omni"><span class="cr-g" aria-hidden="true"><svg viewBox="0 0 48 48" width="16" height="16"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg></span>
+                                    <input id="navUrl" type="text" placeholder="Search Google or type a URL" aria-label="Address bar" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false">
+                                    <button class="bb-btn" id="navStar" type="button" title="Bookmark this page" aria-label="Bookmark this page">&#9734;</button>
+                                    <button class="bb-btn" id="navDownloads" type="button" title="Downloads" aria-label="Downloads"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg></button>
+                      </div>
+                    </div>
+                  </div>
+                  
+                  
+                              <div id="dev-bar">
+                      <div id="dev-control-bar">
+                        <button id="dev-btn-link" class="dev-btn" title="Project Folder" aria-label="Project Folder"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block"><path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></svg></button>
+                        <input type="file" id="dev-folder-input" webkitdirectory directory multiple style="display:none;">
+                        <input type="text" id="dev-instruction" class="dev-input" title="AI instructions" aria-label="AI instructions">
+                        <div class="dev-toggles">
+                          <label title="Include User Instruction"><input type="checkbox" id="dev-inc-user" aria-label="User" checked></label>
+                                <label title="Include Super Prompt Format"><input type="checkbox" id="dev-inc-prompt" aria-label="Prompt" checked></label>
+                  <label title="Include File Source Codes"><input type="checkbox" id="dev-inc-source" aria-label="Source" checked></label>
+                  <label title="Lite: send only the relevant parts of big files"><input type="checkbox" id="dev-inc-lite" aria-label="Lite" checked></label>
+                </div>
+                                                                                                                    <button id="dev-btn-payload" class="dev-btn" title="Copy Prompt Payload">▲</button>
+                                                                <button id="dev-btn-paste" class="dev-btn" title="Paste & Apply Patch">⌘</button>
+                                                                <button id="dev-btn-log" class="dev-btn" title="Show Log" aria-label="Show Log"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M5 6.2l2.2 1.8L5 9.8M8.8 10h2.4"/></svg></button>
+                                                              </div>
+                                                            </div>
+                                                          </div>
+                                                                      <button class="cx-btn" id="cxBtn" type="button" title="Extensions" aria-label="Extensions" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7 1.49 0 2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5c1.38 0 2.5-1.12 2.5-2.5S21.88 11 20.5 11z"/></svg></button>
+      <button class="cr-profile" id="crProfile" type="button" title="Profile" aria-label="Profile"><span class="cr-avatar" aria-hidden="true">S</span></button>
+            <button class="cr-menu" id="crMenu" type="button" title="Customize and control Google Chrome" aria-label="Customize and control Google Chrome"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="12" cy="19" r="1.9"/></svg></button>
+            <div class="cx-panel" id="cxPanel" hidden></div>
+      <div class="taskbar-right">
+                                                                                                                                                                                                                                                            <div class="zoom-btn orient-btn" id="orientBtn" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false" aria-label="Page tiling" title="Page tiling: layouts, add / close panes">
+                                                                                                                                                                  <svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M8 2.5v11M8 8h6"/></svg>
+                                                                                                                                                                </div>
+                                                                                                                                                                <div class="zoom-btn" id="paneDlBtn" role="button" tabindex="0" aria-label="Downloads" title="Downloads">
+                                                                                                                                                                  <svg viewBox="0 0 24 24" width="1.2em" height="1.2em" fill="currentColor" aria-hidden="true"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+                                                                                                                                                                </div>
+                                                                                                                                                                <div class="zoom-btn fs-btn" role="button" tabindex="0" aria-label="Enter fullscreen" title="Fullscreen">
+                                                                                                                                <svg class="ico-enter" viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>
+            <svg class="ico-exit" viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4"/></svg>
+          </div>
+        </div>
+      </div>
+      <div class="bb-half bb-marks" id="bmBar" aria-label="Bookmarks"></div>
+      <div class="panes-wrapper" id="panesWrapper"></div>
+    </div>
+  </div>
+
+  <div id="dev-toast"></div>
+
+  <div class="mgr" id="mgr" hidden>
+        <div class="mgr-card" role="dialog" aria-modal="true" aria-labelledby="mgrTitle">
+      <div class="mgr-head" hidden>
+        <span id="mgrTitle">Apps</span>
+      </div>
+      <div class="mgr-body" id="mgrBody">
+        <ul class="mgr-grid" id="mgrGrid"></ul>
+        <p class="mgr-hint" id="mgrHint" hidden>Drag &#8801; to reorder &middot; tap an app to edit it</p>
+                                <ul class="mgr-list" id="mgrList" hidden></ul>
+                </div>
+                <div class="mgr-add" id="mgrAdd" hidden>
+                  <input class="mgr-in" id="mgrName" type="text" maxlength="40" aria-label="New app name" hidden>
+                  <input class="mgr-in" id="mgrUrl" type="text" placeholder="Address (e.g. aggr.trade)" aria-label="New app address" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false">
+                  <div class="mgr-add-btns">
+                    <button class="mgr-btn" id="mgrAddCancel" type="button">Cancel</button>
+                <button class="mgr-btn primary" id="mgrAddBtn" type="button">Add</button>
+              </div>
+            </div>
+                        <span class="mgr-msg" id="mgrMsg"></span>
+                            <div class="mgr-panel" id="mgrPanel" hidden>
+                  <div class="mgr-gridbar" id="mgrGridBar" hidden>
+                    <span class="mgr-step mgr-step-cols">
+                      <button class="mgr-step-btn" id="mgrColsMinus" type="button" aria-label="Remove a column">&minus;</button>
+                      <button class="mgr-step-val" id="mgrColsVal" type="button" hidden>auto</button>
+                      <button class="mgr-step-btn" id="mgrColsPlus" type="button" aria-label="Add a column">+</button>
+                    </span>
+                    <span class="mgr-step mgr-step-rows">
+                      <button class="mgr-step-btn" id="mgrRowsMinus" type="button" aria-label="Remove a row">&minus;</button>
+                      <button class="mgr-step-val" id="mgrRowsVal" type="button" hidden>auto</button>
+                      <button class="mgr-step-btn" id="mgrRowsPlus" type="button" aria-label="Add a row">+</button>
+                    </span>
+                  </div>
+                  <button class="mgr-btn" id="mgrMode" type="button" hidden>Edit apps</button>
+                  <span class="mgr-foot-info" hidden><span id="mgrSync"></span></span>
+                </div>
+                <button class="mgr-fab" id="mgrFab" type="button" aria-label="Settings" title="Settings">&#9881;&#xFE0E;</button>
+              </div>
+            </div>
+
+
+<script src="firebase-config.js"></script>
+<script src="sync.js"></script>
+<script src="cloud-sync.js"></script>
+<script src="voice-live.js"></script>
+<script src="bot-sync.js"></script>
+<script src="js/core-log.js"></script>
+<script src="js/layout-tiling.js"></script>
+<script src="js/site-manager.js"></script>
+<script src="js/browser-bars.js"></script>
+<script src="js/user-switcher.js"></script>
+<script src="js/dev-engine.js"></script>
+<script src="js/dev-ui.js"></script>
+</body>
+</html>

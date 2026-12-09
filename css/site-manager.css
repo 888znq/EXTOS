@@ -1,0 +1,1156 @@
+  /* ── Site manager popup (exact fit to pane) ── */
+  .mgr {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: stretch;
+    justify-content: stretch;
+    padding: 0;
+    background: transparent;
+  }
+  .mgr[hidden] { display: none; }
+  .mgr-card {
+    width: 100%;
+    height: 100%;
+    max-height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    border: none;
+    border-radius: 0;
+    overflow: hidden;
+  }
+  .mgr-head {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line-dim);
+    font-size: 14px;
+  }
+  .mgr-x {
+    background: none;
+    border: none;
+    color: var(--text);
+    font-size: 16px;
+    padding: 4px 8px;
+    cursor: pointer;
+  }
+  .mgr [hidden] { display: none !important; }
+  .mgr-head-btns { display: flex; align-items: center; gap: 6px; }
+  .mgr-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    display: flex;
+    flex-direction: column;
+  }
+  .mgr-list { list-style: none; margin: 0; padding: 0; }
+  .mgr-hint { margin: 0; padding: 8px 12px 6px; font-size: 11px; color: rgba(238, 240, 251, 0.55); }
+
+  .mgr-grid {
+    list-style: none;
+    margin: auto 0 0 0;
+    padding: 8px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+    gap: 8px;
+  }
+  .mgr-grid li {
+    position: relative;
+    touch-action: none;
+  }
+    .mgr-grid li.is-dragging { z-index: 10; }
+  .mgr-grid li.is-dragging .mgr-tile {
+    transform: scale(1.05);
+    border-color: var(--accent);
+    background: var(--accent-bg-strong);
+    box-shadow: 0 8px 16px rgba(0,0,0,0.4);
+  }
+  .mgr-tile {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 4px 6px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(242, 243, 251, 0.18);
+    border-radius: 10px;
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+    .mgr-tile:hover, .mgr-tile:active { border-color: var(--accent); }
+  .mgr-tile.is-active { border-color: var(--accent); background: var(--accent-bg); }
+  .mgr-av {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 17px;
+    font-weight: 600;
+    color: #fff;
+    flex: 0 0 auto;
+  }
+  .mgr-tname {
+    max-width: 100%;
+    font-size: 12px;
+    line-height: 1.25;
+    text-align: center;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    word-break: break-word;
+  }
+
+  .mgr-handle {
+    flex: 0 0 auto;
+    width: 30px;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    color: rgba(238, 240, 251, 0.6);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+    .mgr-item.is-dragging {
+    position: relative;
+    z-index: 2;
+    background: var(--elev);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  }
+  .mgr-item.is-dragging .mgr-handle { cursor: grabbing; color: var(--accent); }
+  .mgr-item.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+  .mgr-item.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+  .mgr-item { border-bottom: 1px solid rgba(242, 243, 251, 0.18); }
+  .mgr-row { display: flex; align-items: center; gap: 6px; padding: 2px 8px 2px 4px; }
+  .mgr-open {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 8px 8px;
+    background: none;
+    border: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .mgr-name { font-size: 14px; }
+  .mgr-item.is-active .mgr-name::before { content: "\25CF\00a0"; color: var(--accent); }
+  .mgr-url {
+    max-width: 100%;
+    font-size: 11px;
+    color: rgba(238, 240, 251, 0.55);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mgr-btn {
+    flex: 0 0 auto;
+    background: none;
+    border: 1px solid var(--line-dim);
+    border-radius: 6px;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    padding: 6px 10px;
+    cursor: pointer;
+  }
+  .mgr-btn.primary { border-color: var(--accent); color: var(--accent); }
+  .mgr-btn.danger { border-color: #ff9c9c; color: #ffb4b4; }
+  .mgr-btn[disabled] { opacity: 0.3; cursor: default; }
+  .mgr-edit { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }
+  .mgr-edit-btns { display: flex; gap: 8px; }
+  .mgr-in {
+    width: 100%;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--line-dim);
+    border-radius: 6px;
+    color: var(--text);
+    font: inherit;
+    font-size: 16px;
+    padding: 8px 10px;
+    outline: none;
+  }
+  .mgr-in:focus { border-color: var(--accent); }
+  .mgr-add {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-top: 1px solid var(--line-dim);
+  }
+  .mgr-foot {
+    flex: 0 0 auto;
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+        border-top: 1px solid rgba(242, 243, 251, 0.18);
+        font-size: 11px;
+        color: rgba(238, 240, 251, 0.55);
+      }
+      .mgr-msg.err { color: #ffb4b4; }
+
+            /* ══════════════════════════════════════════════════════════════
+         LIGHT · NEOMORPHIC THEME  (overrides everything above)
+         Tweak --bg, --neo-hi, --neo-lo and --accent to re-tint it.
+         ══════════════════════════════════════════════════════════════ */
+      :root {
+                color-scheme: light;
+        --bg: var(--app-bg);
+        --panel: #f3eefc;
+        --elev: #f7f4fe;
+        --scrim: rgba(42, 24, 74, 0.35);
+        --toast-bg: #f3eefc;
+        --line: #b79fe0;
+        --line-dim: rgba(94, 71, 134, 0.35);
+        --text: #2a184a;
+        --text-dim: #5e4786;
+        --accent: #7c4dff;
+        --accent-soft: rgba(124, 77, 255, 0.35);
+        --accent-bg: rgba(124, 77, 255, 0.10);
+        --accent-bg-strong: rgba(124, 77, 255, 0.20);
+        --on-accent: #ffffff;
+          --danger: #d64550;
+          --neo-hi: #ffffff;
+          --neo-lo: #c9b7e8;
+          --raise:    0 0 0 1px var(--line);
+          --raise-sm: 0 0 0 1px var(--line);
+          --inset:    0 0 0 1px var(--line);
+          --inset-sm: 0 0 0 1px var(--line);
+        }
+
+                body { background: var(--bg); color: var(--text); }
+        .frame { border: none; background: var(--panel); }
+        .pane iframe { background: var(--bg); }
+
+        /* Divider becomes a thin line */
+        .divider::before {
+          height: 2px;
+          border-radius: 1px;
+          background: var(--bg);
+          box-shadow: none;
+        }
+                    .divider:hover::before,
+              .divider.active::before { background: var(--accent-soft); }
+
+              /* Taskbar: navy bg, everything inside white */
+            .taskbar {
+              background: var(--app-bg);
+              border-top: 1px solid #ffffff;
+              box-shadow: none;
+            }
+                  .taskbar .dev-btn,
+            .taskbar #dev-btn-link {
+              background: transparent;
+              color: #ffffff;
+              border: 1px solid #ffffff;
+              border-radius: 999px;
+              box-shadow: none;
+            }
+            .taskbar .dev-btn:hover,
+            .taskbar #dev-btn-link:hover {
+              background: rgba(255, 255, 255, 0.15);
+              color: #ffffff;
+              border-color: #ffffff;
+            }
+            .taskbar .dev-btn:active,
+            .taskbar #dev-btn-link:active { box-shadow: none; }
+            .taskbar .dev-input {
+              background: transparent;
+              color: #ffffff;
+              border: 1px solid #ffffff;
+              border-radius: 999px;
+              padding: 0 10px;
+              box-shadow: none;
+            }
+            .taskbar .dev-input::placeholder { color: rgba(255, 255, 255, 0.7); }
+            .taskbar .dev-input:focus { box-shadow: none; border-color: #ffffff; }
+            .taskbar .dev-toggles {
+              background: transparent;
+              border: 1px solid #ffffff;
+              border-radius: 999px;
+              box-shadow: none;
+            }
+            .taskbar .dev-toggles label { color: #ffffff; }
+            .taskbar .dev-toggles input { accent-color: #ffffff; }
+            .taskbar .zoom-btn,
+            .taskbar .zoom-btn:hover,
+            .taskbar .zoom-btn:active {
+              background: transparent;
+              color: #ffffff;
+              opacity: 1;
+              box-shadow: none;
+            }
+
+            /* Dev toolbar controls */
+      .dev-btn,
+      #dev-btn-link {
+        background: var(--bg);
+        color: var(--text);
+        border: none;
+        border-radius: 8px;
+        padding: 5px 10px;
+        box-shadow: var(--raise-sm);
+      }
+      .dev-btn:hover,
+      #dev-btn-link:hover {
+        background: var(--bg);
+        color: var(--accent);
+        border-color: transparent;
+      }
+      .dev-btn:active,
+      #dev-btn-link:active { box-shadow: var(--inset-sm); }
+
+      .dev-input {
+        background: var(--bg);
+        color: var(--text);
+        border: none;
+        border-radius: 8px;
+        box-shadow: var(--inset-sm);
+      }
+      .dev-input::placeholder { color: var(--text-dim); }
+      .dev-input:focus { box-shadow: var(--inset-sm), 0 0 0 1.5px var(--accent); }
+
+      .dev-toggles {
+        background: var(--bg);
+        border: none;
+        border-radius: 8px;
+        box-shadow: var(--inset-sm);
+      }
+      .dev-toggles label { color: var(--text); }
+      .dev-toggles input { accent-color: var(--accent); }
+
+      /* Toasts */
+      #dev-toast {
+        background: var(--bg);
+        color: var(--text);
+        border: none;
+        border-radius: 10px;
+        box-shadow: var(--raise);
+      }
+            .fs-toast {
+        background: var(--bg);
+        color: var(--text);
+        box-shadow: var(--raise);
+      }
+
+      /* Zoom / fullscreen buttons: nearly invisible */
+      .zoom-btn {
+        background: transparent;
+        color: var(--text-dim);
+        border-radius: 4px;
+        opacity: 0.45;
+        box-shadow: none;
+      }
+      .zoom-btn:hover { opacity: 1; color: var(--accent); }
+      .zoom-btn:active {
+        opacity: 1;
+        color: var(--accent);
+        box-shadow: none;
+      }
+
+      /* ══════════════════════════════════════════════════════════════
+         Apps popup — navy var(--app-bg) + white (same look as the taskbar)
+         ══════════════════════════════════════════════════════════════ */
+      .mgr {
+        color-scheme: dark;
+        animation: mgrIn 0.14s ease-out;
+      }
+      @keyframes mgrIn { from { opacity: 0; } to { opacity: 1; } }
+
+      .mgr-card { background: var(--app-bg); color: #ffffff; }
+      .mgr-head {
+        border-bottom: 1px solid #ffffff;
+        color: #ffffff;
+        font-weight: 600;
+        letter-spacing: 0.2px;
+      }
+      .mgr-x {
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 13px;
+        color: #ffffff;
+        background: transparent;
+        border: 1px solid #ffffff;
+        border-radius: 999px;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .mgr-x:hover, .mgr-x:active { background: rgba(255, 255, 255, 0.15); }
+
+      .mgr-body {
+        scrollbar-width: thin;
+        scrollbar-color: rgba(255, 255, 255, 0.5) transparent;
+      }
+      .mgr-hint { color: rgba(255, 255, 255, 0.7); }
+
+      /* App tiles */
+      .mgr-grid { padding: 12px; gap: 12px; }
+      .mgr-tile {
+        background: transparent;
+        border: 1px solid rgba(255, 255, 255, 0.55);
+        border-radius: 14px;
+        color: #ffffff;
+        box-shadow: none;
+      }
+      .mgr-tile:hover { background: rgba(255, 255, 255, 0.12); border-color: #ffffff; color: #ffffff; }
+      .mgr-tile:active { background: rgba(255, 255, 255, 0.2); box-shadow: none; }
+      .mgr-tile.is-active {
+        background: #ffffff;
+        border-color: #ffffff;
+        color: var(--app-bg);
+        box-shadow: none;
+      }
+      .mgr-grid li.is-dragging .mgr-tile {
+        background: #0a0f5c;
+        border-color: #ffffff;
+        color: #ffffff;
+        transform: scale(1.06);
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+      }
+      .mgr-av { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85); }
+
+      /* Edit list */
+      .mgr-item { border-bottom: 1px solid rgba(255, 255, 255, 0.2); }
+      .mgr-item.is-dragging { background: #0a0f5c; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); }
+      .mgr-item.drop-before { box-shadow: inset 0 2px 0 #ffffff; }
+      .mgr-item.drop-after { box-shadow: inset 0 -2px 0 #ffffff; }
+      .mgr-item.is-active .mgr-name::before { color: #ffffff; }
+      .mgr-handle { color: rgba(255, 255, 255, 0.7); }
+      .mgr-item.is-dragging .mgr-handle { color: #ffffff; }
+      .mgr-open { color: #ffffff; }
+      .mgr-url { color: rgba(255, 255, 255, 0.65); }
+
+      /* Buttons — pills, same as the taskbar */
+      .mgr-btn {
+        background: transparent;
+        color: #ffffff;
+        border: 1px solid #ffffff;
+        border-radius: 999px;
+        padding: 6px 14px;
+        box-shadow: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .mgr-btn:hover { background: rgba(255, 255, 255, 0.15); }
+      .mgr-btn:active { background: rgba(255, 255, 255, 0.25); box-shadow: none; }
+      .mgr-btn.primary { background: #ffffff; color: var(--app-bg); border-color: #ffffff; font-weight: 600; }
+      .mgr-btn.primary:hover { background: rgba(255, 255, 255, 0.88); }
+      .mgr-btn.danger { color: #ff9c9c; border-color: #ff9c9c; }
+      .mgr-btn.danger:hover { background: rgba(255, 156, 156, 0.14); }
+      .mgr-btn[disabled] { opacity: 0.35; box-shadow: none; background: transparent; }
+
+      /* Inputs */
+      .mgr-in {
+        background: transparent;
+        color: #ffffff;
+        border: 1px solid #ffffff;
+        border-radius: 999px;
+        padding: 9px 14px;
+        box-shadow: none;
+      }
+      .mgr-in::placeholder { color: rgba(255, 255, 255, 0.6); }
+      .mgr-in:focus { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.4); }
+
+      .mgr-add { border-top: 1px solid rgba(255, 255, 255, 0.25); }
+      .mgr-foot { border-top: 1px solid rgba(255, 255, 255, 0.25); color: rgba(255, 255, 255, 0.7); }
+      .mgr-msg.err { color: #ff9c9c; }
+
+      .mgr button:focus-visible,
+      .mgr .mgr-handle:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
+
+      /* ══════════════════════════════════════════════════════════════
+         SQUARE GRID — square app tiles on a plain grid background.
+         --hw (square size) and the grid cells are set by layoutHive() in index.js.
+         ══════════════════════════════════════════════════════════════ */
+      .mgr-body.hive {
+        --hw: 84px;
+        scrollbar-gutter: stable;
+        background-color: var(--app-bg);
+      }
+
+      /* The grid: every app sits in one square cell; the faint lines show the empty slots */
+      .mgr-grid {
+        --hcols: 3;
+        display: grid;
+        grid-template-columns: repeat(var(--hcols), var(--hw, 84px));
+        grid-auto-rows: var(--hw, 84px);
+        width: calc(var(--hw, 84px) * var(--hcols));
+        max-width: 100%;
+        margin: auto auto 12px;
+        padding: 0;
+        gap: 0;
+        background-image:
+          linear-gradient(to right, rgba(255, 255, 255, 0.16) 1px, transparent 1px),
+          linear-gradient(to bottom, rgba(255, 255, 255, 0.16) 1px, transparent 1px);
+        background-size: var(--hw, 84px) var(--hw, 84px);
+        outline: 1px solid rgba(255, 255, 255, 0.16);
+        outline-offset: -1px;
+      }
+
+      /* Square outline (the li) + square face (the button inside it) */
+      .mgr-grid li {
+        margin: 3px;
+        padding: 1px;
+        background: rgba(255, 255, 255, 0.65);
+        border-radius: 10px;
+      }
+      .mgr-grid li.is-dragging { background: #ffffff; }
+
+      .mgr-tile {
+        justify-content: center;
+        gap: 3px;
+        padding: 0;
+        border: none;
+        border-radius: 9px;
+        background: var(--app-bg);
+        color: #ffffff;
+      }
+      .mgr-tile:hover { background: #10156e; border-color: transparent; color: #ffffff; }
+      .mgr-tile:active { background: #1a2090; box-shadow: none; }
+      .mgr-tile.is-active,
+      .mgr-tile.is-active:hover { background: #ffffff; color: var(--app-bg); }
+      .mgr-grid li.is-dragging .mgr-tile {
+        background: #0a0f5c;
+        color: #ffffff;
+        transform: none;
+        box-shadow: none;
+      }
+
+      .mgr-av {
+        width: clamp(24px, calc(var(--hw, 84px) * 0.38), 40px);
+        height: clamp(24px, calc(var(--hw, 84px) * 0.38), 40px);
+        font-size: clamp(12px, calc(var(--hw, 84px) * 0.18), 18px);
+      }
+            .mgr-tname {
+          max-width: 82%;
+          font-size: clamp(9px, calc(var(--hw, 84px) * 0.115), 11.5px);
+          line-height: 1.15;
+          word-break: normal;
+          overflow-wrap: anywhere;
+        }
+
+        /* Compact tiles: no circle, just text OR an icon */
+        .mgr-code {
+          font-weight: 700;
+          letter-spacing: 0.04em;
+          line-height: 1;
+          white-space: nowrap;
+          pointer-events: none;
+          font-size: clamp(9px, calc(var(--hw, 84px) * 0.27), 22px);
+        }
+        .mgr-ico {
+          display: none;
+          width: calc(var(--hw, 84px) * 0.56);
+          height: calc(var(--hw, 84px) * 0.56);
+          object-fit: contain;
+          border-radius: 22%;
+          pointer-events: none;
+          -webkit-user-drag: none;
+          user-select: none;
+        }
+        .mgr-ico.sm {
+          width: calc(var(--hw, 84px) * 0.34);
+          height: calc(var(--hw, 84px) * 0.34);
+        }
+        .mgr-tile.has-ico .mgr-ico { display: block; }
+        .mgr-tile.has-ico .mgr-code { display: none; }
+
+        /* Columns / Rows bar */
+        .mgr-gridbar {
+          flex: 0 0 auto;
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: center;
+          gap: 6px 16px;
+          padding: 6px 12px;
+          border-bottom: 1px solid rgba(255, 255, 255, 0.25);
+          font-size: 11px;
+          color: rgba(255, 255, 255, 0.8);
+        }
+        .mgr-step { display: inline-flex; align-items: center; gap: 6px; }
+        .mgr-step-btn,
+        .mgr-step-val {
+          padding: 0;
+          border: 1px solid #ffffff;
+          background: transparent;
+          color: #ffffff;
+          font: inherit;
+          cursor: pointer;
+          -webkit-tap-highlight-color: transparent;
+        }
+        .mgr-step-btn {
+          width: 26px;
+          height: 26px;
+          border-radius: 999px;
+          font-size: 15px;
+          line-height: 1;
+        }
+        .mgr-step-val {
+          min-width: 44px;
+          height: 26px;
+          border-radius: 999px;
+          font-weight: 600;
+        }
+              .mgr-step-btn:active,
+          .mgr-step-val:active { background: rgba(255, 255, 255, 0.25); }
+
+          /* Drop target shown while dragging a tile */
+          .mgr-grid { position: relative; }
+          .mgr-ghost {
+            position: absolute;
+            z-index: 1;
+            pointer-events: none;
+            background: rgba(255, 255, 255, 0.3);
+            border-radius: 10px;
+          }
+
+          /* Always-visible quick-add bar: name, address, Add */
+          .mgr-add {
+            flex-direction: row;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 8px;
+          }
+          .mgr-add .mgr-in { min-width: 0; padding: 7px 12px; font-size: 14px; }
+          .mgr-add #mgrName { flex: 0 0 28%; }
+          .mgr-add #mgrUrl { flex: 1 1 auto; }
+          .mgr-add .mgr-btn { flex: 0 0 auto; padding: 7px 14px; }
+
+          /* Settings button now lives at the bottom of the popup */
+                    .mgr-foot { align-items: center; }
+              .mgr-foot-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+              .mgr-foot .mgr-btn { flex: 0 0 auto; padding: 7px 16px; }
+
+              /* EDGE-TO-EDGE GRID: no header, no footer, cells fill the whole popup */
+              .mgr-card { position: relative; }
+              .mgr-body.hive {
+                --hh: 84px;
+                --hm: 84px;
+                overflow-x: hidden;
+                overflow-y: hidden;
+                scrollbar-gutter: auto;
+              }
+              .mgr-body.hive.scroll { overflow-y: auto; }
+              .mgr .mgr-grid {
+                margin: 0;
+                flex: 0 0 auto;
+                max-width: none;
+                width: calc(var(--hw, 84px) * var(--hcols));
+                grid-auto-rows: var(--hh, 84px);
+                background-size: var(--hw, 84px) var(--hh, 84px);
+                cursor: pointer;
+              }
+              .mgr-grid li { margin: 2px; }
+              .mgr-code { font-size: clamp(9px, calc(var(--hm, 84px) * 0.27), 22px); }
+              .mgr-ico {
+                width: calc(var(--hm, 84px) * 0.56);
+                height: calc(var(--hm, 84px) * 0.56);
+              }
+              .mgr-ico.sm {
+                width: calc(var(--hm, 84px) * 0.34);
+                height: calc(var(--hm, 84px) * 0.34);
+              }
+              .mgr-tname { font-size: clamp(9px, calc(var(--hm, 84px) * 0.115), 11.5px); }
+
+              /* Floating add card (opens when an empty box is tapped) */
+              .mgr .mgr-add {
+                position: absolute;
+                left: 50%;
+                top: 50%;
+                transform: translate(-50%, -50%);
+                width: min(92%, 420px);
+                z-index: 30;
+                flex-direction: column;
+                align-items: stretch;
+                gap: 8px;
+                padding: 14px;
+                background: var(--app-bg);
+                border: 1px solid #ffffff;
+                border-radius: 16px;
+                box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+              }
+              .mgr .mgr-add #mgrName,
+              .mgr .mgr-add #mgrUrl { flex: 0 0 auto; width: 100%; }
+              .mgr .mgr-add-btns { display: flex; gap: 8px; justify-content: flex-end; }
+              .mgr .mgr-add-btns .mgr-btn { padding: 7px 18px; }
+
+              /* Floating settings button (bottom right) + its panel */
+              .mgr .mgr-fab {
+                position: absolute;
+                right: 6px;
+                bottom: 6px;
+                width: 34px;
+                height: 34px;
+                padding: 0;
+                z-index: 40;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 18px;
+                line-height: 1;
+                color: #ffffff;
+                background: var(--app-bg);
+                border: 1px solid #ffffff;
+                border-radius: 50%;
+                cursor: pointer;
+                opacity: 0.85;
+                -webkit-tap-highlight-color: transparent;
+              }
+              .mgr .mgr-fab:hover,
+              .mgr .mgr-fab:active { opacity: 1; background: #10156e; }
+                            /* Settings overlay (opens with the gear): Cols control on the bottom edge, Rows control on the right edge */
+              .mgr .mgr-panel {
+                position: absolute;
+                inset: 0;
+                z-index: 40;
+                pointer-events: none;
+              }
+              .mgr .mgr-panel > * { pointer-events: auto; }
+              .mgr .mgr-panel .mgr-gridbar { display: contents; }
+              .mgr .mgr-panel .mgr-step {
+                position: absolute;
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                padding: 4px;
+                background: var(--app-bg);
+                border: 1px solid #ffffff;
+                border-radius: 999px;
+                box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
+              }
+              .mgr .mgr-panel .mgr-step-cols { left: 50%; bottom: 6px; transform: translateX(-50%); flex-direction: row; }
+              .mgr .mgr-panel .mgr-step-rows { right: 6px; top: 50%; transform: translateY(-50%); flex-direction: row; }
+
+              /* Delete "x" on every app: only visible while the settings panel (gear) is open */
+              .mgr .mgr-del {
+                position: absolute;
+                top: 3px;
+                right: 3px;
+                width: 20px;
+                height: 20px;
+                padding: 0;
+                display: none;
+                align-items: center;
+                justify-content: center;
+                font-size: 12px;
+                line-height: 1;
+                color: #ffffff;
+                background: #d64550;
+                border: 1px solid #ffffff;
+                border-radius: 50%;
+                cursor: pointer;
+                z-index: 3;
+                -webkit-tap-highlight-color: transparent;
+              }
+              .mgr .mgr-card:has(.mgr-panel:not([hidden])) .mgr-del { display: flex; }
+              .mgr .mgr-panel .mgr-btn:not(.primary) { background: var(--app-bg); }
+              .mgr .mgr-panel #mgrMode { position: absolute; left: 6px; bottom: 6px; }
+              .mgr .mgr-panel .mgr-foot-info {
+                position: absolute;
+                left: 6px;
+                bottom: 46px;
+                padding: 3px 10px;
+                background: var(--app-bg);
+                border: 1px solid rgba(255, 255, 255, 0.4);
+                border-radius: 999px;
+                font-size: 11px;
+                color: rgba(255, 255, 255, 0.85);
+              }
+              .mgr .mgr-list { padding-bottom: 56px; }
+              #mgrMsg {
+                position: absolute;
+                left: 8px;
+                top: 8px;
+                z-index: 40;
+                padding: 6px 12px;
+                border-radius: 999px;
+                background: #ffffff;
+                color: var(--app-bg);
+                font-size: 12px;
+                font-weight: 600;
+                pointer-events: none;
+              }
+                            #mgrMsg:empty { display: none; }
+                #mgrMsg.err { background: #ff9c9c; color: var(--app-bg); }
+
+                /* Tiles show the full site name; sites without an icon get a color of their own */
+                .mgr-tile { padding: 0 4px; }
+                .mgr-code {
+                  white-space: normal;
+                  text-align: center;
+                  max-width: 100%;
+                  letter-spacing: 0;
+                  line-height: 1.1;
+                  overflow-wrap: anywhere;
+                  word-break: normal;
+                  font-size: clamp(9px, calc(var(--hm, 84px) * 0.19), 15px);
+                }
+                .mgr-tile.no-ico { background: hsl(var(--hue, 220) 60% 30%); }
+                .mgr-tile.no-ico:hover { background: hsl(var(--hue, 220) 60% 38%); }
+                .mgr-tile.no-ico:active { background: hsl(var(--hue, 220) 60% 44%); }
+                .mgr-tile.no-ico .mgr-code { color: #ffffff; }
+                              .mgr-tile.no-ico.is-active,
+                  .mgr-tile.no-ico.is-active:hover { background: #ffffff; }
+                  .mgr-tile.no-ico.is-active .mgr-code { color: hsl(var(--hue, 220) 70% 28%); }
+
+                  /* Folder button: red = not connected, green = connected */
+                  .taskbar #dev-btn-link.link-off,
+                  .taskbar #dev-btn-link.link-off:hover {
+                    color: #ff6b6b;
+                    border-color: #ff6b6b;
+                    background: rgba(255, 107, 107, 0.12);
+                  }
+                                .taskbar #dev-btn-link.link-on,
+                    .taskbar #dev-btn-link.link-on:hover {
+                      color: #4ade80;
+                      border-color: #4ade80;
+                      background: rgba(74, 222, 128, 0.12);
+                    }
+
+                                  /* Zoom buttons: bottom centre of each pane, just the + and - (no pill) */
+                      .zoom-controls {
+                        left: 50%;
+                        right: auto;
+                        transform: translateX(-50%);
+                        gap: 10px;
+                        padding: 0;
+                        background: transparent;
+                        border: none;
+                        border-radius: 0;
+                        box-shadow: none;
+                        opacity: 1;
+                      }
+                                    .zoom-controls .zoom-btn {
+                          width: clamp(28px, 6vw, 34px);
+                          height: clamp(28px, 6vw, 34px);
+                          font-size: clamp(18px, 3.2vw, 22px);
+                          font-weight: 500;
+                          color: #ffffff;
+                          background: transparent;
+                          opacity: 0.4;
+                          border-radius: 0;
+                          text-shadow: 0 0 2px rgba(0, 0, 0, 0.9), 0 0 5px rgba(0, 0, 0, 0.6);
+                          transition: opacity 0.15s ease;
+                        }
+                                      .zoom-controls .zoom-btn:hover,
+                          .zoom-controls .zoom-btn:active {
+                            color: #ffffff;
+                            background: transparent;
+                            opacity: 0.95;
+                          }
+
+                          /* Taskbar: no pill outlines, only the instruction input keeps its outline */
+                          .taskbar .dev-btn,
+                          .taskbar #dev-btn-link,
+                          .taskbar .dev-toggles {
+                            border: none;
+                            box-shadow: none;
+                          }
+                          .taskbar .dev-btn:hover,
+                          .taskbar #dev-btn-link:hover,
+                          .taskbar #dev-btn-link.link-on,
+                          .taskbar #dev-btn-link.link-on:hover,
+                          .taskbar #dev-btn-link.link-off,
+                          .taskbar #dev-btn-link.link-off:hover {
+                            background: transparent;
+                            border: none;
+                          }
+                                        .taskbar .dev-btn:active,
+                            .taskbar #dev-btn-link:active { opacity: 0.6; }
+
+                            /* Taskbar: every control the same size (28px boxes, 16px icons) */
+                            .taskbar { --tb-size: 28px; --tb-icon: 16px; }
+                            #dev-control-bar { gap: 8px; }
+                            .taskbar .taskbar-right { gap: 8px; }
+
+                            .taskbar .dev-btn,
+                            .taskbar #dev-btn-link,
+                            .taskbar .taskbar-right .zoom-btn {
+                              width: var(--tb-size);
+                              height: var(--tb-size);
+                              min-width: 0;
+                              padding: 0;
+                              display: inline-flex;
+                              align-items: center;
+                              justify-content: center;
+                              font-size: var(--tb-icon);
+                              line-height: 1;
+                            }
+                            .taskbar .dev-btn svg,
+                            .taskbar .taskbar-right .zoom-btn svg {
+                              width: var(--tb-icon);
+                              height: var(--tb-icon);
+                              flex: 0 0 auto;
+                            }
+
+                            .taskbar .dev-input { height: var(--tb-size); }
+                            .taskbar .dev-toggles {
+                              height: var(--tb-size);
+                              padding: 0 8px;
+                              gap: 10px;
+                              align-items: center;
+                            }
+                            .taskbar .dev-toggles label { display: flex; align-items: center; }
+                                          .taskbar .dev-toggles input {
+                                width: var(--tb-icon);
+                                height: var(--tb-icon);
+                                margin: 0;
+                              }
+
+                                            /* ▲ and ⌘ are text characters: size each one separately so they look equal to the icons */
+                              .taskbar #dev-btn-payload { font-size: 15px; }
+                              .taskbar #dev-btn-paste { font-size: 13px; }
+                                            .taskbar #dev-btn-payload,
+                                .taskbar #dev-btn-paste {
+                                  font-weight: 400;
+                                  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+                                  line-height: 1;
+                                }
+
+                                /* Three checkboxes: navy box (same as the bar), white tick */
+                                .taskbar .dev-toggles input[type="checkbox"] {
+                                  -webkit-appearance: none;
+                                  appearance: none;
+                                  position: relative;
+                                  background: var(--app-bg);
+                                  border: 1.5px solid #ffffff;
+                                  border-radius: 4px;
+                                  cursor: pointer;
+                                  flex: 0 0 auto;
+                                }
+                                .taskbar .dev-toggles input[type="checkbox"]:checked::after {
+                                  content: "";
+                                  position: absolute;
+                                  left: 4px;
+                                                                    top: 1px;
+                                      width: 4px;
+                                      height: 8px;
+                                      border: solid #ffffff;
+                                      border-width: 0 2px 2px 0;
+                                      transform: rotate(45deg);
+                                    }
+
+                                    /* Grid lines hidden; only shown while an app is being dragged */
+                                    .mgr .mgr-grid { background-image: none; outline: none; }
+                                    .mgr-body.hive.arranging .mgr-grid {
+                                      background-image:
+                                        linear-gradient(to right, rgba(255, 255, 255, 0.16) 1px, transparent 1px),
+                                        linear-gradient(to bottom, rgba(255, 255, 255, 0.16) 1px, transparent 1px);
+                                      outline: 1px solid rgba(255, 255, 255, 0.16);
+                                      outline-offset: -1px;
+                                    }
+
+                                    /* Text tiles: same size and shape as a fetched app icon */
+                                    .mgr-tile.no-ico { background: var(--app-bg); }
+                                    .mgr-tile.no-ico:hover { background: #10156e; }
+                                    .mgr-tile.no-ico:active { background: #1a2090; }
+                                    .mgr-tile.no-ico .mgr-code {
+                                      display: flex;
+                                      align-items: center;
+                                      justify-content: center;
+                                      box-sizing: border-box;
+                                      width: calc(var(--hm, 84px) * 0.56);
+                                      height: calc(var(--hm, 84px) * 0.56);
+                                                                        max-width: none;
+                                          padding: 2px;
+                                          border-radius: 22%;
+                                          background: hsl(var(--hue, 220) 60% 30%);
+                                          color: #ffffff;
+                                          font-size: clamp(7px, calc(var(--hm, 84px) * 0.12), 11px);
+                                          overflow: hidden;
+                                        }
+                                        .mgr-tile.no-ico.is-active .mgr-code { color: #ffffff; }
+
+                                        /* No frame around tiles, icons larger so they sit closer together */
+                                        .mgr-grid li,
+                                        .mgr-grid li.is-dragging {
+                                          margin: 1px;
+                                          padding: 0;
+                                          background: none;
+                                          border-radius: 0;
+                                        }
+                                        .mgr-ico {
+                                          width: calc(var(--hm, 84px) * 0.72);
+                                          height: calc(var(--hm, 84px) * 0.72);
+                                        }
+                                        .mgr-ico.sm {
+                                          width: calc(var(--hm, 84px) * 0.44);
+                                          height: calc(var(--hm, 84px) * 0.44);
+                                        }
+                                                                        .mgr-tile.no-ico .mgr-code {
+                                            width: calc(var(--hm, 84px) * 0.72);
+                                            height: calc(var(--hm, 84px) * 0.72);
+                                            font-size: clamp(8px, calc(var(--hm, 84px) * 0.16), 15px);
+                                          }
+
+                                                                          /* Show the grid while the settings panel (gear) is open */
+                                            .mgr .mgr-card:has(.mgr-panel:not([hidden])) .mgr-grid {
+                                              background-image:
+                                                linear-gradient(to right, rgba(255, 255, 255, 0.16) 1px, transparent 1px),
+                                                linear-gradient(to bottom, rgba(255, 255, 255, 0.16) 1px, transparent 1px);
+                                              outline: 1px solid rgba(255, 255, 255, 0.16);
+                                              outline-offset: -1px;
+                                            }
+
+                                            /* Always-on faint grid (brighter rules above still win while dragging / settings open) */
+                                            .mgr .mgr-grid {
+                                              background-image:
+                                                linear-gradient(to right, rgba(255, 255, 255, 0.07) 1px, transparent 1px),
+                                                linear-gradient(to bottom, rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+                                              outline: 1px solid rgba(255, 255, 255, 0.07);
+                                              outline-offset: -1px;
+                                            }
+
+                                          /* ══════════════════════════════════════════════════════════════
+                                             PAGE TILING — pane title strips, dividers, drop hint, layout menu
+                                             ══════════════════════════════════════════════════════════════ */
+                                          .panes-wrapper { position: relative; background: var(--panel); }
+
+                                          /* Title strip on every pane (hidden while only one pane is open) */
+                                          .pane-bar {
+                                            flex: 0 0 24px;
+                                            display: flex;
+                                            align-items: center;
+                                            gap: 2px;
+                                            padding: 0 7px;
+                                            background: var(--app-bg);
+                                            color: #ffffff;
+                                            border-top: 1px solid rgba(255, 255, 255, 0.35);
+                                            font: 11px system-ui, -apple-system, "Segoe UI", sans-serif;
+                                            user-select: none;
+                                            -webkit-user-select: none;
+                                          }
+                                          .pane.focus .pane-bar { background: #10156e; }
+                                          .panes-wrapper.solo .pane-bar { display: none; }
+                                          .panes-wrapper:not(.solo) .pane-body { border-left: 1px solid rgba(120, 135, 160, 0.55); }
+                                          .pane-grip {
+                                            flex: 0 0 22px;
+                                            height: 100%;
+                                            display: flex;
+                                            align-items: center;
+                                            justify-content: center;
+                                            opacity: 0.8;
+                                            cursor: grab;
+                                            touch-action: none;
+                                          }
+                                          .pane-title {
+                                            flex: 1 1 auto;
+                                            min-width: 0;
+                                            height: 100%;
+                                            line-height: 24px;
+                                            padding: 0 4px;
+                                            overflow: hidden;
+                                            text-overflow: ellipsis;
+                                            white-space: nowrap;
+                                            cursor: pointer;
+                                            touch-action: none;
+                                          }
+                                          .pane-btn {
+                                            flex: 0 0 22px;
+                                            width: 22px;
+                                            height: 22px;
+                                            padding: 0;
+                                            display: inline-flex;
+                                            align-items: center;
+                                            justify-content: center;
+                                            border: 0;
+                                            border-radius: 50%;
+                                            background: transparent;
+                                            color: #ffffff;
+                                            font: 16px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+                                            opacity: 0.8;
+                                            cursor: pointer;
+                                            -webkit-tap-highlight-color: transparent;
+                                          }
+                                          .pane-btn:hover { background: rgba(255, 255, 255, 0.18); opacity: 1; }
+                                          .pane-btn[disabled] { opacity: 0.25; cursor: default; background: transparent; }
+                                          .pane.lifting { opacity: 0.6; }
+
+                                          /* Dividers are created by index.js between neighbouring panes */
+                                          .panes-wrapper > .divider {
+                                            position: absolute;
+                                            margin: 0;
+                                            flex: none;
+                                            z-index: 6;
+                                          }
+                                          .panes-wrapper > .divider:not(.vert) { height: 13px; transform: translateY(-50%); cursor: row-resize; }
+                                          .panes-wrapper > .divider.vert { width: 13px; transform: translateX(-50%); cursor: col-resize; }
+                                          .divider.vert::before { width: 2px; height: 100%; }
+                                          body.is-dragging-col { cursor: col-resize; }
+                                          body.is-moving { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+                                          body.is-moving .pane iframe { pointer-events: none; }
+
+                                          /* Where a dragged pane will land */
+                                          .drop-hint {
+                                            position: absolute;
+                                            z-index: 30;
+                                            pointer-events: none;
+                                            box-sizing: border-box;
+                                            background: var(--accent-bg-strong);
+                                            border: 2px solid var(--accent);
+                                            border-radius: 6px;
+                                          }
+
+                                          /* Page Tiling menu (opens above the taskbar) */
+                                          .tile-menu {
+                                            position: fixed;
+                                            right: 8px;
+                                            bottom: calc(46px + env(safe-area-inset-bottom, 0px));
+                                            min-width: 220px;
+                                            max-width: 94vw;
+                                            padding: 6px;
+                                            background: var(--app-bg);
+                                            color: #ffffff;
+                                            border: 1px solid #ffffff;
+                                            border-radius: 12px;
+                                            box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.55);
+                                            z-index: 200;
+                                            font: 13px system-ui, -apple-system, "Segoe UI", sans-serif;
+                                          }
+                                          .tile-head { padding: 6px 10px 8px; font-size: 11px; color: rgba(255, 255, 255, 0.65); }
+                                          .tile-sep { height: 1px; margin: 4px 6px; background: rgba(255, 255, 255, 0.25); }
+                                          .tile-item {
+                                            width: 100%;
+                                            height: 34px;
+                                            display: flex;
+                                            align-items: center;
+                                            gap: 10px;
+                                            padding: 0 10px;
+                                            border: 0;
+                                            border-radius: 8px;
+                                            background: transparent;
+                                            color: #ffffff;
+                                            font: inherit;
+                                            text-align: left;
+                                            cursor: pointer;
+                                            -webkit-tap-highlight-color: transparent;
+                                          }
+                                          .tile-item:hover { background: rgba(255, 255, 255, 0.16); }
+                                          .tile-item.on { background: rgba(255, 255, 255, 0.22); }
+                                                                                    .tile-item[disabled] { opacity: 0.35; cursor: default; background: transparent; }
+

@@ -1,0 +1,16 @@
+{
+  "name": "extos-cloud-os",
+  "version": "1.9.8",
+  "private": true,
+  "main": "extos-server.js",
+  "scripts": {
+    "start": "node extos-server.js",
+    "start:drvbot": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

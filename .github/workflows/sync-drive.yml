@@ -1,0 +1,97 @@
+name: Sync Repo to Google Drive (EXTOS_LIVE)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Push files to Drive
+        env:
+          DRIVE_SYNC_URL: ${{ secrets.DRIVE_SYNC_URL }}
+          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          node -e '
+            const fs = require("fs");
+
+            const TRACKED = [
+              { path: "manifest.json",        drive: "EXT_manifest.json.txt" },
+              { path: "index.html",              drive: "EXT_index.html.txt" },
+              { path: "css/browser-bars.css",    drive: "EXT_css_browser-bars.css.txt" },
+              { path: "css/dev-workspace.css",   drive: "EXT_css_dev-workspace.css.txt" },
+              { path: "css/site-manager.css",    drive: "EXT_css_site-manager.css.txt" },
+              { path: "css/theme-overrides.css", drive: "EXT_css_theme-overrides.css.txt" },
+              { path: "js/core-log.js",          drive: "EXT_js_core-log.js.txt" },
+              { path: "js/layout-tiling.js",     drive: "EXT_js_layout-tiling.js.txt" },
+              { path: "js/site-manager.js",      drive: "EXT_js_site-manager.js.txt" },
+              { path: "js/browser-bars.js",      drive: "EXT_js_browser-bars.js.txt" },
+              { path: "js/user-switcher.js",     drive: "EXT_js_user-switcher.js.txt" },
+              { path: "js/dev-engine.js",        drive: "EXT_js_dev-engine.js.txt" },
+              { path: "js/dev-ui.js",            drive: "EXT_js_dev-ui.js.txt" },
+              { path: "bot-sync.js",             drive: "EXT_bot-sync.js.txt" },
+              { path: "voice-live.js",           drive: "EXT_voice-live.js.txt" },
+              { path: "content-bot-dev.js",      drive: "EXT_content-bot-dev.js.txt" },
+              { path: "index_2.html",         drive: "EXT_index_2.html.txt" },
+              { path: "background.js",        drive: "EXT_background.js.txt" },
+              { path: "sync.js",              drive: "EXT_sync.js.txt" },
+              { path: "cloud-sync.js",        drive: "EXT_cloud-sync.js.txt" },
+              { path: "theme.js",             drive: "EXT_theme.js.txt" },
+              { path: "firebase-config.js",   drive: "EXT_firebase-config.js.txt" },
+              { path: "rules.json",           drive: "EXT_rules.json.txt" },
+              { path: "pane-popup.js",        drive: "EXT_pane-popup.js.txt" },
+              { path: "pane-popup_js.js",     drive: "EXT_pane-popup_js.js.txt" },
+              { path: "content-swipe.js",     drive: "EXT_content-swipe.js.txt" },
+              { path: "content-po-bridge.js", drive: "EXT_content-po-bridge.js.txt" },
+              { path: "content-po-auth.js",   drive: "EXT_content-po-auth.js.txt" },
+              { path: "content-pair-sync.js", drive: "EXT_content-pair-sync.js.txt" },
+              { path: "content-ai.js",        drive: "EXT_content-ai.js.txt" }
+            ];
+
+            const files = [];
+            const manifestLines = [
+              "EXTOS LIVE MANIFEST",
+              "===================",
+              "Commit: " + (process.env.COMMIT_SHA || "").slice(0, 12),
+              "Message: " + String(process.env.COMMIT_MSG || "manual sync").split("\n")[0],
+              "Synced (IST): " + new Date(Date.now() + 19800000).toISOString().replace("T", " ").slice(0, 19) + " IST",
+              "",
+              "FILES:"
+            ];
+
+            for (const f of TRACKED) {
+              if (!fs.existsSync(f.path)) continue;
+              const content = fs.readFileSync(f.path, "utf8").replace(/\r\n/g, "\n");
+              const lines = content.split("\n").length;
+              files.push({ name: f.drive, content });
+              manifestLines.push("- " + f.path + " -> " + f.drive + " (" + lines + " lines, " + content.length + " chars)");
+            }
+
+            files.unshift({ name: "EXT_INDEX.txt", content: manifestLines.join("\n") + "\n" });
+
+            (async () => {
+              const res = await fetch(process.env.DRIVE_SYNC_URL, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ folder: "EXTOS_LIVE", files }),
+                redirect: "follow"
+              });
+              const txt = await res.text();
+              console.log("Drive Sync Response:", res.status, txt);
+              const j = JSON.parse(txt);
+              if (!j.ok) process.exit(1);
+            })().catch(err => {
+              console.error(err);
+              process.exit(1);
+            });
+          '

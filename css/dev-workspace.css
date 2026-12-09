@@ -1,0 +1,235 @@
+      /* ── AI Compile & Patch Workspace Styles ── */
+      .dev-btn {
+          background: transparent;
+          border: 1px solid var(--line-dim);
+      color: var(--text);
+      padding: 4px 8px;
+      font: bold 11px monospace;
+      border-radius: 4px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.15s ease;
+      white-space: nowrap;
+      user-select: none;
+  }
+    .dev-btn:hover {
+      background: var(--accent);
+      border-color: var(--accent);
+            color: var(--on-accent);
+      }
+      #dev-btn-link {
+          background: rgba(255, 255, 255, 0.08);
+      }
+
+      #dev-bar {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          width: 100%;
+          min-width: 0;
+          overflow-x: auto;
+          scrollbar-width: none;
+      }
+      #dev-bar::-webkit-scrollbar { display: none; }
+
+      #dev-control-bar {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex: 1 0 auto;
+          flex-wrap: nowrap;
+      }
+      #dev-control-bar > :not(.dev-input) { flex: 0 0 auto; }
+
+      .dev-input {
+          flex: 1 1 150px;
+          width: auto;
+          min-width: 90px;
+          height: 24px;
+          background: rgba(255, 255, 255, 0.08);
+          border: 1px solid var(--line-dim);
+          border-radius: 4px;
+          color: var(--text);
+          font: bold 11px monospace;
+          padding: 0 6px;
+          outline: none;
+      }
+      .dev-input:focus { border-color: var(--accent); }
+
+      .dev-toggles {
+          display: flex;
+          gap: 8px;
+          align-items: center;
+          background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--line-dim);
+      border-radius: 4px;
+      padding: 0 8px;
+      height: 24px;
+  }
+  .dev-toggles label {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      font: bold 10px monospace;
+      color: var(--text);
+      user-select: none;
+  }
+
+  #dev-toast {
+      position: fixed;
+      bottom: 50px;
+      left: 50%;
+      transform: translateX(-50%);
+            padding: 8px 16px;
+      font: bold 12px monospace;
+      background: var(--elev);
+      border: 1px solid var(--accent);
+      border-radius: 6px;
+      color: #fff;
+      z-index: 5000;
+      display: none;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+      pointer-events: none;
+  }
+  #dev-toast.show { display: block; }
+
+  /* Panes are positioned by index.js from the layout tree (left / top / width / height in %) */
+  .pane {
+    position: absolute;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+  }
+  .pane[hidden] { display: none; }
+  .pane-body {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .pane iframe {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    border: none;
+    background: #000;
+    transform-origin: 0 0;
+  }
+
+  .tap-catcher {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    text-align: center;
+        font-size: 12px;
+      color: var(--text-dim);
+      background: var(--scrim);
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+  .tap-catcher.on { display: flex; }
+
+  .zoom-controls {
+      position: absolute;
+      bottom: clamp(6px, 1.5vh, 10px);
+      right: clamp(8px, 2vw, 12px);
+      display: flex;
+      gap: clamp(4px, 1vw, 8px);
+      z-index: 4;
+    }
+
+  .zoom-btn {
+      width: clamp(22px, 5vw, 30px);
+      height: clamp(22px, 5vw, 30px);
+      border: none;
+      background: transparent;
+      color: var(--text-dim);
+      font-size: clamp(13px, 2.5vw, 16px);
+      line-height: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      user-select: none;
+      border-radius: 4px;
+            opacity: 0.45;
+          transition: opacity 0.15s ease, color 0.15s ease;
+        }
+
+      .fs-btn svg { width: 1.15em; height: 1.15em; display: block; }
+      .fs-btn .ico-exit { display: none; }
+      .fs-btn { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+      .is-fs .fs-btn .ico-enter { display: none; }
+      .is-fs .fs-btn .ico-exit { display: block; }
+
+      /* Page Tiling button (taskbar) */
+      .orient-btn svg { width: 1.15em; height: 1.15em; display: block; }
+      .orient-btn { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+      .fs-toast {
+        position: fixed;
+        left: 50%;
+    bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    max-width: 90vw;
+    padding: 8px 12px;
+        border-radius: 8px;
+    background: var(--toast-bg);
+    color: var(--text);
+    font-size: 12px;
+    z-index: 10;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+  }
+  .fs-toast.show { opacity: 1; }
+
+  .zoom-btn:hover,
+  .zoom-btn:active {
+    opacity: 1;
+    color: var(--accent);
+  }
+
+  .divider {
+    flex: 0 0 auto;
+    height: 21px;
+    margin-top: -10px;
+    margin-bottom: -10px;
+    position: relative;
+    cursor: row-resize;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2;
+    touch-action: none;
+  }
+
+  .divider::before {
+      content: "";
+      display: block;
+      width: 100%;
+      height: var(--line-width);
+      background: var(--line);
+      transition: background 0.15s ease, box-shadow 0.15s ease;
+    }
+
+  body.is-dragging { cursor: row-resize; user-select: none; -webkit-user-select: none; }
+  body.is-dragging .pane iframe { pointer-events: none; }
+
+  .divider:hover::before,
+  .divider.active::before {
+    background: var(--accent);
+  }
+

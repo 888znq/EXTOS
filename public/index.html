@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0B0E14">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<title>WALLSPECTRUM — 29 PAIRS</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="main-container">
+<div id="canvas-viewport">
+<div id="tcWrap">
+<canvas id="tcCanvas"></canvas>
+</div>
+</div>
+<div id="wall-finder-pane">
+<div class="tables-split">
+<div class="table-col">
+<div class="table-wrapper"><table><tbody id="peaksTableBodyRev"></tbody></table></div>
+<div id="atPanel"></div>
+</div>
+</div>
+<div id="rangePill">
+<div id="tradePill"></div>
+</div>
+</div>
+</div>
+<div id="bootOverlay">
+<div>⬡ WALLSPECTRUM 29-PAIR ENGINE (CONNECTING...)</div>
+<div id="bootLogBox"><div id="bootLogLines"></div></div>
+</div>
+<script src="js/admin-fetch.js"></script>
+<script src="js/state.js"></script>
+<script src="js/worker-scanner.js"></script>
+<script src="js/sync-client.js"></script>
+<script src="js/tables-broker.js"></script>
+<script src="js/chart.js"></script>
+<script src="js/control-bar.js"></script>
+<script src="js/autotrade-ui.js"></script>
+<script src="js/bridge-client.js"></script>
+</body>
+</html>
