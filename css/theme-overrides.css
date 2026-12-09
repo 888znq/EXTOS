@@ -1009,7 +1009,8 @@
         color: #120424 !important;
       }
 
-/* HANDS_FREE_NUTS_BAR: keep only #dev-instruction + #dev-btn-voice visible */
+/* HANDS_FREE_NUTS_BAR: keep only #dev-btn-voice visible */
+#dev-control-bar #dev-instruction,
 #dev-control-bar #dev-btn-link,
 #dev-control-bar label:has(#dev-inc-user),
 #dev-control-bar label:has(#dev-inc-prompt),
