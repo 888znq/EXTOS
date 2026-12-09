@@ -81,11 +81,11 @@
     var kvBannerTimer = 0, kvHideTimer = 0, kvResolver = null, kvBusy = false;
 
   function getCfg() {
-    var token = '', geminiKey = '', repo = '888znq/FFT', branch = 'main';
+    var token = '', geminiKey = '', repo = '888znq/EXTOS', branch = 'main';
     try {
       token = (localStorage.getItem(LS_TOKEN) || localStorage.getItem('split-view:gh-token') || '').trim();
       geminiKey = (localStorage.getItem(findGeminiLsKey()) || localStorage.getItem('split-view:gemini-voice-key') || localStorage.getItem('extos-gemini-key') || '').trim();
-      repo = (localStorage.getItem(LS_REPO) || '888znq/FFT').trim() || '888znq/FFT';
+      repo = (localStorage.getItem(LS_REPO) || '888znq/EXTOS').trim() || '888znq/EXTOS';
       branch = (localStorage.getItem(LS_BRANCH) || 'main').trim() || 'main';
     } catch (e) {}
     return { token: token, geminiKey: geminiKey, repo: repo, branch: branch };
@@ -116,7 +116,7 @@
     async function verifyGhArmed(token, repo) {
       if (!token) return { ok: false, msg: 'Missing', offline: false };
       try {
-        var r = await fetch('https://api.github.com/repos/' + (repo || '888znq/FFT'), {
+        var r = await fetch('https://api.github.com/repos/' + (repo || '888znq/EXTOS'), {
           headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' },
           cache: 'no-store'
         });
@@ -217,14 +217,13 @@
           return { fbOk: false, gh: { ok: false, offline: true }, gm: { ok: false, offline: true }, allArmed: false, offline: true };
         }
         hideKeyBanner();
-        openKeyVault();
         setKvMsg('\u26A0 Could not reach Firebase to verify keys.', 'err');
         return { fbOk: false, gh: { ok: false, offline: true }, gm: { ok: false, offline: true }, allArmed: false, offline: true };
       }
 
       var gh = String((cloud && cloud.ghToken) || '').trim();
       var gm = String((cloud && cloud.geminiKey) || '').trim();
-      var repo = String((cloud && cloud.repo) || '888znq/FFT').trim() || '888znq/FFT';
+      var repo = String((cloud && cloud.repo) || '888znq/EXTOS').trim() || '888znq/EXTOS';
       var branch = String((cloud && cloud.branch) || 'main').trim() || 'main';
       var fbOk = !!(gh && gm && (!expected || (gh === expected.ghToken && gm === expected.geminiKey)));
 
@@ -266,7 +265,6 @@
         updateBarVisibility();
       } else {
         hideKeyBanner();
-        openKeyVault();
         setKvMsg('\u26A0 Enter valid GitHub + Google keys and tap Save & Verify.', 'err');
       }
       return { fbOk: fbOk, gh: ghRes, gm: gmRes, allArmed: allArmed, offline: false };
@@ -276,7 +274,7 @@
       if (kvBusy) return false;
       var gh = String((kvGhInp && kvGhInp.value) || '').trim();
       var gm = String((kvGmInp && kvGmInp.value) || '').trim();
-      var repo = String((kvRepoInp && kvRepoInp.value) || '888znq/FFT').trim() || '888znq/FFT';
+      var repo = String((kvRepoInp && kvRepoInp.value) || '888znq/EXTOS').trim() || '888znq/EXTOS';
       var branch = String((kvBranchInp && kvBranchInp.value) || 'main').trim() || 'main';
       if (!gh || !gm) {
         setKvMsg('\u26A0 Both GitHub Token and Google API Key are required.', 'err');
@@ -935,7 +933,7 @@
     runBtn.addEventListener('click', function () { runLoop(inp.value); });
 
                 keyBtn = document.createElement('button');
-          keyBtn.type = 'button';
+          keyBtn.type = 'button'; keyBtn.style.display = 'none';
           keyBtn.textContent = '\uD83D\uDD11';
           keyBtn.title = 'Save & Verify GitHub Token + Google API Key in Firebase';
           keyBtn.addEventListener('click', function () { openKeyVault(); });
@@ -964,7 +962,7 @@
         function mountKeyVault() {
           if (kvBox || !document.body) return;
           kvBox = document.createElement('div');
-          kvBox.id = 'ext-key-vault';
+          kvBox.id = 'ext-key-vault'; kvBox.style.setProperty('display', 'none', 'important');
 
           var hd = document.createElement('div');
           hd.className = 'kv-hd';
@@ -1001,7 +999,7 @@
 
           var row2 = document.createElement('div');
           row2.className = 'kv-row2';
-          var repoF = mkField('Bot Repo', 'text', '888znq/FFT');
+          var repoF = mkField('Bot Repo', 'text', '888znq/EXTOS');
           kvRepoInp = repoF.el;
           var brF = mkField('Branch', 'text', 'main');
           kvBranchInp = brF.el;
