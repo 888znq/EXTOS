@@ -1025,7 +1025,7 @@
 #dev-control-bar #dev-btn-keys,
 #dev-control-bar #dev-btn-botbar { display: none !important; }
 
-/* EXTOS_HIDE_BAR_FLOAT_MIC */
+/* EXTOS_CENTER_FLOAT_MIC_START */
 #devBottomBar,
 #dev-bar,
 #dev-control-bar,
@@ -1039,40 +1039,50 @@
   overflow: hidden !important;
 }
 
+@keyframes extCenterMicPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.72), 0 8px 26px rgba(0, 0, 0, 0.52); }
+  50%      { box-shadow: 0 0 0 12px rgba(220, 38, 38, 0), 0 8px 26px rgba(0, 0, 0, 0.52); }
+}
+
 #btn-gemini-live.ext-float-mic {
   position: fixed !important;
-  left: auto !important;
-  top: auto !important;
-  right: 12px !important;
-  bottom: 110px !important;
+  left: 50% !important;
+  top: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  transform: translate(-50%, -50%) !important;
   z-index: 2147483560 !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  width: 36px !important;
-  height: 36px !important;
+  width: 52px !important;
+  height: 52px !important;
   padding: 0 !important;
   margin: 0 !important;
   border: 0 !important;
-  border-radius: 11px !important;
-  background: rgba(13, 14, 18, 0.72) !important;
-  -webkit-backdrop-filter: blur(10px) !important;
-  backdrop-filter: blur(10px) !important;
+  border-radius: 18px !important;
+  background: rgba(13, 14, 18, 0.94) !important;
+  -webkit-backdrop-filter: blur(12px) !important;
+  backdrop-filter: blur(12px) !important;
   color: #ffffff !important;
-  opacity: 0.28 !important;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45) !important;
+  font-size: 22px !important;
+  opacity: 0.96 !important;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.52), 0 0 0 1.5px rgba(255, 255, 255, 0.24) !important;
   cursor: pointer !important;
   touch-action: none !important;
   user-select: none !important;
-  transition: opacity 0.18s ease, transform 0.15s ease, background 0.18s ease !important;
+  transition: background 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease !important;
 }
 
 #btn-gemini-live.ext-float-mic:hover,
 #btn-gemini-live.ext-float-mic.ext-dragging {
-  opacity: 0.88 !important;
+  opacity: 1 !important;
+  background: rgba(0, 4, 50, 0.98) !important;
 }
 
 #btn-gemini-live.ext-float-mic.live {
-  background: rgba(220, 38, 38, 0.85) !important;
-  opacity: 0.65 !important;
+  background: #dc2626 !important;
+  opacity: 1 !important;
+  animation: extCenterMicPulse 1.3s ease-out infinite !important;
 }
+/* EXTOS_CENTER_FLOAT_MIC_END */

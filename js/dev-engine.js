@@ -1524,11 +1524,11 @@
   });
 })();
 
+/* EXTOS_CENTER_FLOAT_MIC_JS_START */
 ;(function () {
-  if (window.__extFloatMicInit) return;
-  window.__extFloatMicInit = true;
-  /* EXTOS_FLOAT_MIC_DETACH */
-  var POS_KEY = 'extos-float-mic-pos';
+  if (window.__extCenterMicInit) return;
+  window.__extCenterMicInit = true;
+  var POS_KEY = 'extos-float-mic-pos-center';
 
   function clamp(v, min, max) {
     return Math.max(min, Math.min(max, v));
@@ -1536,14 +1536,15 @@
 
   function applyPos(btn, pos) {
     if (!pos || typeof pos.x !== 'number' || typeof pos.y !== 'number') return;
-    var w = btn.offsetWidth || 36;
-    var h = btn.offsetHeight || 36;
+    var w = btn.offsetWidth || 52;
+    var h = btn.offsetHeight || 52;
     var x = clamp(pos.x, 6, Math.max(6, window.innerWidth - w - 6));
     var y = clamp(pos.y, 6, Math.max(6, window.innerHeight - h - 6));
     btn.style.setProperty('left', Math.round(x) + 'px', 'important');
     btn.style.setProperty('top', Math.round(y) + 'px', 'important');
     btn.style.setProperty('right', 'auto', 'important');
     btn.style.setProperty('bottom', 'auto', 'important');
+    btn.style.setProperty('transform', 'none', 'important');
   }
 
   function loadPos() {
@@ -1562,8 +1563,8 @@
       document.body.appendChild(btn);
     }
     btn.classList.add('ext-float-mic');
-    if (btn.__extFloatBound) return;
-    btn.__extFloatBound = true;
+    if (btn.__extCenterMicBound) return;
+    btn.__extCenterMicBound = true;
 
     applyPos(btn, loadPos());
 
@@ -1628,3 +1629,4 @@
     mo.observe(document.documentElement, { childList: true, subtree: true });
   } catch (e) {}
 })();
+/* EXTOS_CENTER_FLOAT_MIC_JS_END */
