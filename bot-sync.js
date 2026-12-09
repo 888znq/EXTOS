@@ -81,11 +81,11 @@
     var kvBannerTimer = 0, kvHideTimer = 0, kvResolver = null, kvBusy = false;
 
   function getCfg() {
-    var token = '', geminiKey = '', repo = '888znq/EXTOS', branch = 'main';
+    var token = '', geminiKey = '', repo = '888znq/DRVBOT', branch = 'main';
     try {
       token = (localStorage.getItem(LS_TOKEN) || localStorage.getItem('split-view:gh-token') || '').trim();
       geminiKey = (localStorage.getItem(findGeminiLsKey()) || localStorage.getItem('split-view:gemini-voice-key') || localStorage.getItem('extos-gemini-key') || '').trim();
-      repo = (localStorage.getItem(LS_REPO) || '888znq/EXTOS').trim() || '888znq/EXTOS';
+      repo = (localStorage.getItem(LS_REPO) || '888znq/DRVBOT').trim() || '888znq/DRVBOT';
       branch = (localStorage.getItem(LS_BRANCH) || 'main').trim() || 'main';
     } catch (e) {}
     return { token: token, geminiKey: geminiKey, repo: repo, branch: branch };
@@ -116,7 +116,7 @@
     async function verifyGhArmed(token, repo) {
       if (!token) return { ok: false, msg: 'Missing', offline: false };
       try {
-        var r = await fetch('https://api.github.com/repos/' + (repo || '888znq/EXTOS'), {
+        var r = await fetch('https://api.github.com/repos/' + (repo || '888znq/DRVBOT'), {
           headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' },
           cache: 'no-store'
         });
@@ -223,7 +223,7 @@
 
       var gh = String((cloud && cloud.ghToken) || '').trim();
       var gm = String((cloud && cloud.geminiKey) || '').trim();
-      var repo = String((cloud && cloud.repo) || '888znq/EXTOS').trim() || '888znq/EXTOS';
+      var repo = String((cloud && cloud.drvbotRepo) || '888znq/DRVBOT').trim() || '888znq/DRVBOT';
       var branch = String((cloud && cloud.branch) || 'main').trim() || 'main';
       var fbOk = !!(gh && gm && (!expected || (gh === expected.ghToken && gm === expected.geminiKey)));
 
@@ -274,7 +274,7 @@
       if (kvBusy) return false;
       var gh = String((kvGhInp && kvGhInp.value) || '').trim();
       var gm = String((kvGmInp && kvGmInp.value) || '').trim();
-      var repo = String((kvRepoInp && kvRepoInp.value) || '888znq/EXTOS').trim() || '888znq/EXTOS';
+      var repo = String((kvRepoInp && kvRepoInp.value) || '888znq/DRVBOT').trim() || '888znq/DRVBOT';
       var branch = String((kvBranchInp && kvBranchInp.value) || 'main').trim() || 'main';
       if (!gh || !gm) {
         setKvMsg('\u26A0 Both GitHub Token and Google API Key are required.', 'err');
@@ -999,7 +999,7 @@
 
           var row2 = document.createElement('div');
           row2.className = 'kv-row2';
-          var repoF = mkField('Bot Repo', 'text', '888znq/EXTOS');
+          var repoF = mkField('Bot Repo', 'text', '888znq/DRVBOT');
           kvRepoInp = repoF.el;
           var brF = mkField('Branch', 'text', 'main');
           kvBranchInp = brF.el;

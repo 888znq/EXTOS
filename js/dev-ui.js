@@ -635,17 +635,17 @@
           toast: devToast,
           errPopup: devErrPopup,
           log: devLog,
-          getTargetLabel: function (k) { return k ? 'Bot /dev' : 'EXT OS'; },
+          getTargetLabel: function (k) { return k === '__drvbot__' ? 'DRVBOT' : (k ? 'Bot /dev' : 'EXT OS'); },
           toggleTarget: function (k) {
             if (k) return '';
-            return botPaneVisible() ? window.__botPaneKey : '';
+            return botPaneVisible() ? window.__botPaneKey : (window.BotRepo ? '__drvbot__' : '');
           },
           sendPaneState: function (k, st) {
             var w = paneWin(k);
             if (w) { try { w.postMessage({ extVoiceState: st }, '*'); } catch (e) {} }
           },
                   writePrompt: function (k, text) {
-            if (window.BotRepo && window.BotRepo.isActive()) {
+            if (window.BotRepo && (k === '__drvbot__' || window.BotRepo.isActive())) {
               window.BotRepo.setPrompt(text);
               devToast('\u26A1 Prompt written to Direct Bot bar', 2400);
               return;
@@ -660,7 +660,7 @@
             devToast('\uD83D\uDCDD Prompt written to EXT OS input', 2400);
           },
           triggerPayload: function (k, optPrompt) {
-            if (window.BotRepo && window.BotRepo.isActive()) {
+            if (window.BotRepo && (k === '__drvbot__' || window.BotRepo.isActive())) {
               window.BotRepo.runLoop(optPrompt || '');
               devToast('\u26A1 Direct Bot Loop started (0ms RAM)', 2400);
               return;
