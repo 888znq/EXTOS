@@ -1523,3 +1523,108 @@
     }
   });
 })();
+
+;(function () {
+  if (window.__extFloatMicInit) return;
+  window.__extFloatMicInit = true;
+  /* EXTOS_FLOAT_MIC_DETACH */
+  var POS_KEY = 'extos-float-mic-pos';
+
+  function clamp(v, min, max) {
+    return Math.max(min, Math.min(max, v));
+  }
+
+  function applyPos(btn, pos) {
+    if (!pos || typeof pos.x !== 'number' || typeof pos.y !== 'number') return;
+    var w = btn.offsetWidth || 36;
+    var h = btn.offsetHeight || 36;
+    var x = clamp(pos.x, 6, Math.max(6, window.innerWidth - w - 6));
+    var y = clamp(pos.y, 6, Math.max(6, window.innerHeight - h - 6));
+    btn.style.setProperty('left', Math.round(x) + 'px', 'important');
+    btn.style.setProperty('top', Math.round(y) + 'px', 'important');
+    btn.style.setProperty('right', 'auto', 'important');
+    btn.style.setProperty('bottom', 'auto', 'important');
+  }
+
+  function loadPos() {
+    try {
+      var raw = localStorage.getItem(POS_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function mountFloatMic() {
+    var btn = document.getElementById('btn-gemini-live');
+    if (!btn || !document.body) return;
+    if (btn.parentElement !== document.body) {
+      document.body.appendChild(btn);
+    }
+    btn.classList.add('ext-float-mic');
+    if (btn.__extFloatBound) return;
+    btn.__extFloatBound = true;
+
+    applyPos(btn, loadPos());
+
+    var startX = 0, startY = 0, origX = 0, origY = 0;
+    var dragging = false, moved = false, suppressClickUntil = 0;
+
+    btn.addEventListener('pointerdown', function (e) {
+      if (e.button && e.button !== 0) return;
+      var r = btn.getBoundingClientRect();
+      startX = e.clientX;
+      startY = e.clientY;
+      origX = r.left;
+      origY = r.top;
+      dragging = true;
+      moved = false;
+      try { btn.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+
+    btn.addEventListener('pointermove', function (e) {
+      if (!dragging) return;
+      var dx = e.clientX - startX;
+      var dy = e.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 8) return;
+      moved = true;
+      btn.classList.add('ext-dragging');
+      applyPos(btn, { x: origX + dx, y: origY + dy });
+    });
+
+    function finishDrag(e) {
+      if (!dragging) return;
+      dragging = false;
+      btn.classList.remove('ext-dragging');
+      try { btn.releasePointerCapture(e.pointerId); } catch (err) {}
+      if (moved) {
+        suppressClickUntil = Date.now() + 350;
+        var r = btn.getBoundingClientRect();
+        try { localStorage.setItem(POS_KEY, JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) })); } catch (err) {}
+      }
+    }
+
+    btn.addEventListener('pointerup', finishDrag);
+    btn.addEventListener('pointercancel', finishDrag);
+    btn.addEventListener('click', function (e) {
+      if (Date.now() < suppressClickUntil) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    }, true);
+
+    window.addEventListener('resize', function () {
+      applyPos(btn, loadPos());
+    });
+  }
+
+  mountFloatMic();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', mountFloatMic);
+  }
+  window.addEventListener('load', mountFloatMic);
+  try {
+    var mo = new MutationObserver(mountFloatMic);
+    mo.observe(document.documentElement, { childList: true, subtree: true });
+  } catch (e) {}
+})();

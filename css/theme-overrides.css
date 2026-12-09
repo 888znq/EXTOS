@@ -1024,3 +1024,55 @@
 #dev-control-bar #dev-btn-push,
 #dev-control-bar #dev-btn-keys,
 #dev-control-bar #dev-btn-botbar { display: none !important; }
+
+/* EXTOS_HIDE_BAR_FLOAT_MIC */
+#devBottomBar,
+#dev-bar,
+#dev-control-bar,
+#ext-bot-direct {
+  display: none !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+}
+
+#btn-gemini-live.ext-float-mic {
+  position: fixed !important;
+  left: auto !important;
+  top: auto !important;
+  right: 12px !important;
+  bottom: 110px !important;
+  z-index: 2147483560 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 36px !important;
+  height: 36px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 11px !important;
+  background: rgba(13, 14, 18, 0.72) !important;
+  -webkit-backdrop-filter: blur(10px) !important;
+  backdrop-filter: blur(10px) !important;
+  color: #ffffff !important;
+  opacity: 0.28 !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45) !important;
+  cursor: pointer !important;
+  touch-action: none !important;
+  user-select: none !important;
+  transition: opacity 0.18s ease, transform 0.15s ease, background 0.18s ease !important;
+}
+
+#btn-gemini-live.ext-float-mic:hover,
+#btn-gemini-live.ext-float-mic.ext-dragging {
+  opacity: 0.88 !important;
+}
+
+#btn-gemini-live.ext-float-mic.live {
+  background: rgba(220, 38, 38, 0.85) !important;
+  opacity: 0.65 !important;
+}
