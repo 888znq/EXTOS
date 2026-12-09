@@ -1,8 +1,8 @@
-    :root {
-    --app-bg: #1a0633;
-    --th-frame: color-mix(in srgb, var(--app-bg) 55%, #000000);
-    --th-omni: color-mix(in srgb, var(--app-bg) 35%, #000000);
-  }
+        :root {
+      --app-bg: #ffbf00;
+      --th-frame: color-mix(in srgb, var(--app-bg) 55%, #000000);
+      --th-omni: color-mix(in srgb, var(--app-bg) 35%, #000000);
+    }
 
       /* ══════ Browser bars: tab bar + address bar + bookmark bar ══════ */
     .bb-tabbar {
@@ -169,9 +169,9 @@
   .bb-sg-sub { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.55); font-size: 12px; }
     .bb-sg-sub::before { content: "\2014\00a0"; }
   :root {
-      color-scheme: dark;
-      --bg: #1a0633;
-      --panel: #1a0633;
+            color-scheme: dark;
+      --bg: #ffbf00;
+      --panel: #ffbf00;
       --elev: #280c4d;
       --scrim: rgba(16, 4, 32, 0.72);
       --toast-bg: rgba(34, 10, 66, 0.96);
