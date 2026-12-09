@@ -1,8 +1,8 @@
-        :root {
-      --app-bg: #ffbf00;
-      --th-frame: color-mix(in srgb, var(--app-bg) 55%, #000000);
-      --th-omni: color-mix(in srgb, var(--app-bg) 35%, #000000);
-    }
+                :root {
+          --app-bg: #1b222c;
+          --th-frame: color-mix(in srgb, var(--app-bg) 55%, #000000);
+          --th-omni: color-mix(in srgb, var(--app-bg) 35%, #000000);
+        }
 
       /* ══════ Browser bars: tab bar + address bar + bookmark bar ══════ */
     .bb-tabbar {
@@ -169,22 +169,22 @@
   .bb-sg-sub { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.55); font-size: 12px; }
     .bb-sg-sub::before { content: "\2014\00a0"; }
   :root {
-            color-scheme: dark;
-      --bg: #ffbf00;
-      --panel: #ffbf00;
-      --elev: #280c4d;
-      --scrim: rgba(16, 4, 32, 0.72);
-      --toast-bg: rgba(34, 10, 66, 0.96);
-      --line: #39ff14;
-      --line-dim: rgba(57, 255, 20, 0.45);
-      --line-width: 1px;
-      --text: #f3e8ff;
-      --text-dim: rgba(243, 232, 255, 0.55);
-      --accent: #39ff14;
-      --accent-soft: rgba(57, 255, 20, 0.35);
-      --accent-bg: rgba(57, 255, 20, 0.16);
-      --accent-bg-strong: rgba(57, 255, 20, 0.28);
-      --on-accent: #120424;
+                        color-scheme: dark;
+            --bg: #1b222c;
+            --panel: #1b222c;
+            --elev: #252e3a;
+            --scrim: rgba(10, 14, 20, 0.72);
+            --toast-bg: rgba(32, 40, 52, 0.96);
+            --line: #3a4757;
+            --line-dim: rgba(134, 184, 168, 0.35);
+            --line-width: 1px;
+            --text: #d8dee6;
+            --text-dim: rgba(216, 222, 230, 0.55);
+            --accent: #86b8a8;
+            --accent-soft: rgba(134, 184, 168, 0.35);
+            --accent-bg: rgba(134, 184, 168, 0.14);
+            --accent-bg-strong: rgba(134, 184, 168, 0.26);
+            --on-accent: #13201c;
       box-sizing: border-box;
       padding-top: env(safe-area-inset-top, 0px);
       padding-bottom: env(safe-area-inset-bottom, 0px);

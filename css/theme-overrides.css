@@ -947,17 +947,17 @@
       }
 
       /* DEEP PURPLE + BRIGHT NEON GREEN PALETTE */
-      :root {
-        --neon-green: #39ff14;
-        --neon-green-dim: rgba(57, 255, 20, 0.45);
-        --neon-green-soft: rgba(57, 255, 20, 0.16);
-        --ap-strip: color-mix(in srgb, var(--app-bg) 72%, #090014);
-        --ap-bar: color-mix(in srgb, var(--app-bg) 88%, #4c1d95);
-        --ap-omni: color-mix(in srgb, var(--app-bg) 62%, #05000d);
-        --ap-hover: color-mix(in srgb, var(--app-bg) 74%, var(--neon-green));
+            :root {
+        --neon-green: #86b8a8;
+        --neon-green-dim: rgba(134, 184, 168, 0.40);
+        --neon-green-soft: rgba(134, 184, 168, 0.14);
+        --ap-strip: color-mix(in srgb, var(--app-bg) 72%, #06090d);
+        --ap-bar: color-mix(in srgb, var(--app-bg) 90%, #5f7390);
+        --ap-omni: color-mix(in srgb, var(--app-bg) 62%, #06090d);
+        --ap-hover: color-mix(in srgb, var(--app-bg) 84%, var(--neon-green));
       }
       #frame {
-        --cr-text: #f3e8ff;
+        --cr-text: #d8dee6;
         --cr-icon: var(--neon-green);
       }
       #frame #tabBar .bb-tab { color: rgba(243, 232, 255, 0.78) !important; }
@@ -1075,8 +1075,24 @@
 
 .ext-topbar-mic.live,
 .ext-topbar-mic.on {
-  background: #dc2626 !important;
+  background: #b85c5c !important;
   color: #ffffff !important;
   opacity: 1 !important;
 }
 /* EXTOS_TOPBAR_MIC_END */
+
+/* SOOTHING DARK PALETTE: softer text and accent details */
+#frame #tabBar .bb-tab { color: rgba(216, 222, 230, 0.78) !important; }
+#frame #taskbarMain .bb-omni input { color: #d8dee6 !important; }
+#frame #taskbarMain .bb-omni input::placeholder { color: rgba(216, 222, 230, 0.5) !important; }
+#frame #bmBar .bb-mark { color: #d8dee6 !important; }
+#devBottomBar .dev-btn:hover { background: var(--neon-green) !important; color: #13201c !important; }
+#devBottomBar #dev-control-bar #dev-instruction { color: #d8dee6 !important; }
+#devBottomBar .dev-toggles input[type="checkbox"]:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%2386b8a8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+}
+.bb-sugg, #frame #cxPanel, #dev-toast, .fs-toast, .th-toast, .type-peek,
+html body .bm-bubble, html body .bm-dlg, html body .bm-menu, html body .bm-mgr, html body .bm-top {
+  color: #d8dee6 !important;
+}
+html body .bm-btn.primary, #frame .bb-selbtn { color: #13201c !important; }

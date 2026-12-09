@@ -4,12 +4,12 @@
 (function () {
   'use strict';
 
-        var KEY = 'split-view:theme'; // sync test
-    var DEFAULT_BG = '#ffbf00';
+                var KEY = 'split-view:theme'; // sync test
+        var DEFAULT_BG = '#1b222c';
 
-    // Chrome's "Customize Chrome" colors, in the same order
-    var THEMES = [
-    { id: 'default', name: 'Deep Purple Neon', bg: DEFAULT_BG },
+        // Chrome's "Customize Chrome" colors, in the same order
+        var THEMES = [
+    { id: 'default', name: 'Soothing Dark', bg: DEFAULT_BG },
     { id: 'grey',    name: 'Grey',       base: '#4a4a4a' },
     { id: 'steel',   name: 'Steel blue', base: '#274e86' },
     { id: 'slate',   name: 'Slate',      base: '#3b4864' },
