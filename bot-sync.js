@@ -826,7 +826,7 @@
         setStatus('⚠ ' + d.aiError.slice(0, 65), 'err');
         return;
       }
-      if (!active || !d.aiReply || d.aiFinal !== true) return;
+      if ((!active && loopStage !== 'direct') || !d.aiReply || d.aiFinal !== true) return;
       if (e.source) aiWin = e.source;
 
       if (loopStage === 'direct') {

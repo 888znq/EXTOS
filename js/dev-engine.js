@@ -211,6 +211,105 @@
           devConnected = true;
           updateLinkButtonLabel();
         }
+                /* CLOUD_NATIVE_GH_PATCH */
+        async function devGetCloudGhCfg() {
+          var tok = '', repo = '888znq/EXTOS', branch = 'main';
+          try { tok = (localStorage.getItem('split-view:bot-gh-token') || localStorage.getItem('split-view:gh-token') || '').trim(); } catch (e) {}
+          try {
+            var base = (window.SPLIT_FIREBASE_CONFIG && window.SPLIT_FIREBASE_CONFIG.databaseURL) || '';
+            if (base) {
+              var r = await fetch(base.replace(/\/+$/, '') + '/splitView/keys.json', { cache: 'no-store' });
+              if (r.ok) {
+                var c = await r.json();
+                if (c && typeof c === 'object') {
+                  if (!tok && (c.ghToken || c.token)) tok = String(c.ghToken || c.token).trim();
+                  if (c.extosRepo) repo = String(c.extosRepo).trim();
+                  if (c.branch) branch = String(c.branch).trim();
+                }
+              }
+            }
+          } catch (e) {}
+          if (tok) {
+            try {
+              localStorage.setItem('split-view:gh-token', tok);
+              localStorage.setItem('split-view:bot-gh-token', tok);
+            } catch (e) {}
+          }
+          return { token: tok, repo: repo, branch: branch };
+        }
+        function devB64ToUtf8(b64) {
+          var bin = atob(String(b64 || '').replace(/\s+/g, ''));
+          var bytes = new Uint8Array(bin.length);
+          for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          return new TextDecoder('utf-8').decode(bytes);
+        }
+        async function devLoadWorkspaceFromGitHub() {
+          var cfg = await devGetCloudGhCfg();
+          if (!cfg.token) return null;
+          var hdr = { Authorization: 'Bearer ' + cfg.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+          var apiBase = 'https://api.github.com/repos/' + cfg.repo;
+          var tr = await fetch(apiBase + '/git/trees/' + encodeURIComponent(cfg.branch) + '?recursive=1', { headers: hdr, cache: 'no-store' });
+          if (!tr.ok) return null;
+          var td = await tr.json();
+          if (!td || !Array.isArray(td.tree)) return null;
+          var items = td.tree.filter(function (e) {
+            return e.type === 'blob' && DEV_TEXT_RE.test(e.path) &&
+              !/(^|\/)(node_modules|\.git|_to_delete|backups|pull_backups)(\/|$)/.test(e.path) &&
+              (!e.size || e.size <= 3e6);
+          });
+          var ws = {};
+          for (var i = 0; i < items.length; i += 8) {
+            var chunk = items.slice(i, i + 8);
+            await Promise.all(chunk.map(async function (it) {
+              try {
+                var br = await fetch(apiBase + '/git/blobs/' + it.sha, { headers: hdr, cache: 'no-store' });
+                if (!br.ok) return;
+                var bd = await br.json();
+                if (bd && bd.encoding === 'base64' && typeof bd.content === 'string') {
+                  ws[it.path] = devB64ToUtf8(bd.content).replace(/\r\n/g, '\n');
+                }
+              } catch (e) {}
+            }));
+          }
+          return Object.keys(ws).length ? ws : null;
+        }
+        async function devPushTouchedToGitHub(touchedPaths) {
+          var cfg = await devGetCloudGhCfg();
+          if (!cfg.token) return { ok: false, error: 'Missing GitHub token in Firebase/localStorage.' };
+          var apiBase = 'https://api.github.com/repos/' + cfg.repo;
+          async function gh(method, sub, body) {
+            var hdr = { Authorization: 'Bearer ' + cfg.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+            if (body) hdr['Content-Type'] = 'application/json';
+            var r = await fetch(apiBase + sub, { method: method, headers: hdr, cache: 'no-store', body: body ? JSON.stringify(body) : undefined });
+            var d = null;
+            try { d = await r.json(); } catch (e) {}
+            if (!r.ok) throw new Error(method + ' ' + sub + ' -> HTTP ' + r.status + ' ' + ((d && d.message) || r.statusText));
+            return d;
+          }
+          try {
+            var entries = [];
+            touchedPaths.forEach(function (fp) {
+              if (!fp || fp.indexOf('..') >= 0) return;
+              var content = devWorkspace[fp];
+              if (content === undefined) {
+                entries.push({ path: fp, mode: '100644', type: 'blob', sha: null });
+              } else if (typeof content === 'string') {
+                entries.push({ path: fp, mode: '100644', type: 'blob', content: content.replace(/\r\n/g, '\n') });
+              }
+            });
+            if (!entries.length) return { ok: false, error: 'No modified files to push.' };
+            var ref = await gh('GET', '/git/ref/heads/' + encodeURIComponent(cfg.branch));
+            var headSha = ref.object.sha;
+            var headCommit = await gh('GET', '/git/commits/' + headSha);
+            var newTree = await gh('POST', '/git/trees', { base_tree: headCommit.tree.sha, tree: entries });
+            var msg = 'EXT OS cloud patch: ' + touchedPaths.slice(0, 5).join(', ') + (touchedPaths.length > 5 ? ' +' + (touchedPaths.length - 5) + ' more' : '');
+            var commit = await gh('POST', '/git/commits', { message: msg, tree: newTree.sha, parents: [headSha] });
+            await gh('PATCH', '/git/refs/heads/' + encodeURIComponent(cfg.branch), { sha: commit.sha });
+            return { ok: true, sha: commit.sha, count: entries.length, repo: cfg.repo };
+          } catch (e) {
+            return { ok: false, error: String((e && e.message) || e) };
+          }
+        }
         async function initDevWorkspace() {
           try {
             const { handle, granted } = await loadDirHandle();
@@ -221,11 +320,15 @@
             }
             devConnected = false;
             updateLinkButtonLabel();
-            if (window.CloudSync) {
+            var ghWs = await devLoadWorkspaceFromGitHub();
+            if (ghWs && Object.keys(ghWs).length) {
+              devWorkspace = ghWs;
+              devToast('☁ Cloud mode ready (' + Object.keys(ghWs).length + ' GitHub files)', 3000);
+            } else if (window.CloudSync) {
               const cw = await window.CloudSync.loadWorkspace();
               if (cw && Object.keys(cw).length) {
                 devWorkspace = cw;
-                devToast('☁ Folder not connected: patches go to the cloud (' + Object.keys(cw).length + ' files)', 4000);
+                devToast('☁ CloudSync workspace loaded (' + Object.keys(cw).length + ' files)', 3000);
               }
             }
           } catch (e) {
@@ -1214,6 +1317,7 @@
     }
         async function savePatchedFiles() {
     if (modifiedFilesToSave.size === 0) return;
+    const touchedFiles = Array.from(modifiedFilesToSave);
     let savedCount = 0;
     let cloudOnly = 0;
     var writeErrors = [];
@@ -1229,8 +1333,8 @@
         updateLinkButtonLabel();
       }
     }
-    for (const filename of modifiedFilesToSave) {
-            const content = devWorkspace[filename];
+    for (const filename of touchedFiles) {
+      const content = devWorkspace[filename];
       if (content === undefined) { await devRemoveFile(filename); savedCount++; continue; }
       if (typeof content === 'string') {
         let cloudOk = false;
@@ -1248,44 +1352,37 @@
             writeErrors.push(filename + ': ' + ((e && e.message) || e));
           }
         }
-        if (!directWriteSuccess && cloudOk) {
+        if (!directWriteSuccess) {
           savedCount++;
           cloudOnly++;
-        } else if (!directWriteSuccess) {
-          const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = filename;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          setTimeout(() => URL.revokeObjectURL(url), 10000);
-          savedCount++;
         }
       }
-    } // Only files loaded by the extension itself (not the page) need a full extension reload.
-        const needsExtReload = Array.from(modifiedFilesToSave).some(function (f) {
+    }
+    const needsExtReload = touchedFiles.some(function (f) {
       return f === 'background.js' || f === 'manifest.json' || f === 'rules.json' || /^content-.*\.js$/.test(f);
     });
-    devLog('PATCH', 'Saved ' + savedCount + ' file(s): ' + Array.from(modifiedFilesToSave).join(', ') + ' | local: ' + (savedCount - cloudOnly) + ' | cloudOnly: ' + cloudOnly + ' | full extension reload: ' + needsExtReload);
+    devLog('PATCH', 'Saved ' + savedCount + ' file(s): ' + touchedFiles.join(', ') + ' | local: ' + (savedCount - cloudOnly) + ' | cloudOnly: ' + cloudOnly + ' | full extension reload: ' + needsExtReload);
     modifiedFilesToSave.clear();
+
     if (cloudOnly > 0 && cloudOnly === savedCount) {
-      var reason = !('showDirectoryPicker' in window)
-        ? 'This browser has window.showDirectoryPicker disabled (read-only folder mode). Enable brave://flags/#file-system-access-api (or chrome://flags/#file-system-access-api), relaunch, then click the Folder button to link your extension folder.'
-        : writeErrors.length
-          ? 'Local disk write failed:\n' + writeErrors.join('\n')
-          : 'Local project folder is not connected with read/write permission. Click the Folder button and grant Edit files permission so patches write locally.';
-      devShowErr('Saved to CloudSync ONLY (NOT written to local disk).\n\n' + reason);
-      devToast('☁ Saved to cloud ONLY (not written locally)', 6000);
+      devToast('☁ Pushing ' + touchedFiles.length + ' patched file(s) to GitHub...', 5000);
+      var ghRes = await devPushTouchedToGitHub(touchedFiles);
+      if (ghRes.ok) {
+        devLog('PUSH', 'Auto-pushed to ' + ghRes.repo + ': ' + touchedFiles.join(', ') + ' | ' + ghRes.sha);
+        try { sessionStorage.setItem('split-view:dev-pending', JSON.stringify({ t: Date.now() })); } catch (e) {}
+        devToast('✅ Pushed to GitHub (' + ghRes.sha.slice(0, 7) + ') — Render deploying!', 6000);
+      } else {
+        devLog('ERROR', 'Cloud GitHub push failed: ' + ghRes.error);
+        devShowErr('Cloud GitHub push failed:\n' + ghRes.error);
+      }
       return;
     }
+
     try { sessionStorage.setItem('split-view:dev-pending', JSON.stringify({ t: Date.now() })); } catch (e) {}
     devToast(`✅ Saved ${savedCount} file(s)! Reloading...`, 2000);
     setTimeout(() => {
       if (needsExtReload && typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
         chrome.runtime.sendMessage({ type: 'RELOAD_APP' }, function () {
-          // Reading lastError marks it handled; if no one answered, just reload the page.
           if (chrome.runtime.lastError) window.location.reload();
         });
       } else {
