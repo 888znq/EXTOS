@@ -12,7 +12,7 @@
       if (sig === devNutsSeen) { devToast('🥜 Same patch already applied, skipped', 3000); return; }
       devNutsSeen = sig;
       devApplyText(patch);
-    }, fin ? 2000 : 6000);
+    }, fin ? 250 : 2500);
   }
   // kind: 'patch' (not applied, nothing changed) or 'runtime' (applied, but the page throws)
   function devNutsSendError(msg, kind, extra) {
@@ -23,7 +23,7 @@
     let r;
     if (kind === 'runtime') {
       r = 'RUNTIME ERROR after your last patch: the patch was applied and saved, but the extension page now throws.\n\n' + msg + '\n\n' + (extra ? 'CODE AROUND THE ERROR:\n\n' + extra + '\n\n' : '') +
-        'Find the cause and resend a corrected patch in the same format: the WHOLE patch in ONE fenced code block (==== FILE: name ==== header, OLD' + DEV_SPLIT + 'NEW, no prose inside the fence), plus at most one plain sentence before the fence naming the confirmed cause. Nothing after the fence.';
+        'Find the cause and resend a corrected patch in the same format: the WHOLE patch in ONE fenced code block (==== FILE: name ==== header, OLD' + DEV_SPLIT + 'NEW, no prose inside the fence), plus at most one plain sentence before the fence naming the confirmed cause. Immediately after the closing fence, output only the single line ===END_PATCH=== (nothing else after it).';
     } else {
       r = 'PATCH ERROR: your last patch was NOT applied and nothing was changed (all blocks are applied together or not at all).\n\nError: ' + msg;
       if (/^(Block \d+ of \d+ failed: )?(Chunk not found|Ambiguous|Low confidence)/.test(msg) && devFailOld) {
@@ -32,7 +32,7 @@
           if (hitF.length) r += '\n\nCURRENT CODE (copy the OLD text from here exactly):\n\n' + devFormatDirectSource(hitF, devWorkspace);
         } catch (e) {}
       }
-      r += '\n\nFix it and resend ALL blocks of the corrected patch in the same format: the WHOLE patch in ONE fenced code block (==== FILE: name ==== header, OLD' + DEV_SPLIT + 'NEW, ' + DEV_BLOCK + ' between blocks, no prose inside the fence), plus at most one plain sentence before the fence naming the confirmed cause. Nothing after the fence.';
+      r += '\n\nFix it and resend ALL blocks of the corrected patch in the same format: the WHOLE patch in ONE fenced code block (==== FILE: name ==== header, OLD' + DEV_SPLIT + 'NEW, ' + DEV_BLOCK + ' between blocks, no prose inside the fence), plus at most one plain sentence before the fence naming the confirmed cause. Immediately after the closing fence, output only the single line ===END_PATCH=== (nothing else after it).';
     }
     devToast('🥜 ' + (kind === 'runtime' ? 'Runtime error after the patch' : 'Patch failed') + ': sending it to the AI (try ' + devTries + '/' + DEV_ERR_MAX + ')', 4000);
     setTimeout(function () {
@@ -47,26 +47,70 @@
     devToast('⚡ Auto-patch: ' + devTags.length + ' file(s) tagged, sending directly', 2500);
     devDeliver(p.text, p.files ? p.files.length : 0);
   }
+  var devTagRounds = 0;
   function devOnReply(d) {
+    /* EXTOS_FAST_TAG_LOOP_FIX */
     const text = d.aiReply;
     const codes = (d.aiCode || []).filter(function (c) { return c.indexOf(DEV_SPLIT) >= 0; });
     const patch = codes.length ? codes.join('\n' + DEV_BLOCK + '\n') : (text.indexOf(DEV_SPLIT) >= 0 ? text : '');
     if (patch) {
+      devTagRounds = 0;
       devLastPatch = patch;
-            if (devNuts) devNutsApply(patch, d.aiFinal === true);
-      else devToast(devAuto ? '📋 Patch ready: copy the AI reply and it applies by itself (or press ⌘)' : '📋 Patch ready: press ⌘ to apply it', 5000);
+      if (devNuts) devNutsApply(patch, d.aiFinal === true);
+      else devToast(devAuto ? '\uD83D\uDCCB Patch ready: copy the AI reply and it applies by itself (or press \u2318)' : '\uD83D\uDCCB Patch ready: press \u2318 to apply it', 5000);
       return;
     }
-    if (text.length > 4000 || text.indexOf('DIRECT MODULAR CODE') >= 0 || text.indexOf('PATCH ERROR') >= 0) return;
-    const found = (text.match(/@[\w./$-]+/g) || []).map(function (t) { return t.replace(/[.,;:!?)]+$/, ''); }).filter(function (t, i, a) { return a.indexOf(t) === i && devKnownTag(t); });
-    if (!found.length) return;
-    const sig = text.length + ':' + text.slice(-80);
+    if (text.length > 5000 || text.indexOf('DIRECT MODULAR CODE') >= 0 || text.indexOf('PATCH ERROR') >= 0) return;
+
+    const sig = text.length + ':' + text.slice(0, 40) + ':' + text.slice(-80);
     if (sig === devSeenReply) return;
-    devSeenReply = sig;
-        const req = text.replace(/@[\w./$-]+/g, ' ').replace(/\s+/g, ' ').trim();
-      if (req) devSetReq(req);
-      devFire(found);
+
+    // 1. Collect explicit @filepath tags + any bare workspace paths mentioned by the AI (e.g. js/dev-ui.js)
+    const found = [];
+    const addTag = function (t) {
+      const clean = String(t || '').replace(/[.,;:!?)\]`'"]+$/, '');
+      if (!clean || found.indexOf(clean) >= 0) return;
+      if (devKnownTag(clean)) found.push(clean);
+    };
+    (text.match(/@[\w./$-]+/g) || []).forEach(addTag);
+    const wsKeys = Object.keys(devWorkspace || {});
+    for (let i = 0; i < wsKeys.length; i++) {
+      const k = wsKeys[i];
+      if (k && text.indexOf(k) >= 0) addTag('@' + k);
     }
+
+    // 2. If AI asked for legacy @partN instead of real files, auto-nudge it once with exact filenames
+    if (!found.length) {
+      if (devNuts && /@part\d+\b/i.test(text) && devTagRounds < 3) {
+        devSeenReply = sig;
+        devTagRounds++;
+        if (typeof window.__extFlashEvent === 'function') {
+          window.__extFlashEvent('EXTOS', 'AI asked for @partN - redirecting to real @filepath tags...', 'warn', 2600);
+        }
+        devSendAIWait('There are no @partN chunks. Reply ONLY with exact @filepath tokens from the workspace (for example @js/dev-ui.js @css/theme-overrides.css) with no questions, or output the patch now.', 0);
+      }
+      return;
+    }
+
+    devSeenReply = sig;
+    if (devTagRounds >= 4) {
+      devTagRounds = 0;
+      devToast('\u26A0 Stopped after 4 file-request rounds - resend prompt manually', 4500);
+      return;
+    }
+    devTagRounds++;
+
+    // Keep the user's real request intact; never replace devReq with AI follow-up questions
+    if (!devReq) {
+      const box = document.getElementById('dev-instruction') || document.getElementById('dev-input');
+      const v = box && box.value ? box.value.trim() : '';
+      if (v) devSetReq(v);
+    }
+    if (typeof window.__extFlashEvent === 'function') {
+      window.__extFlashEvent('EXTOS', 'Auto-sending ' + found.length + ' requested file(s): ' + found.join(' '), 'warn', 2600);
+    }
+    devFire(found);
+  }
       window.addEventListener('message', function (e) {
       const d = e.data;
       if (!d || typeof d !== 'object') return;

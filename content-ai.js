@@ -670,6 +670,8 @@
       var snap = buildSnapshot();
       var warmingUp = (now - T0 < 4000) && !wasGen;
       var sigChanged = snap.sig !== lastSig;
+      /* FILE_TAG_REPLY_WATCH */
+      var hasFileTags = /(?:@[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}|@part\d+|\b(?:js|css|src|public)\/[A-Za-z0-9_.-]+\.(?:js|css|html|json))\b/i.test(snap.text || '');
 
       if (warmingUp) {
         lastSig = snap.sig;
@@ -685,7 +687,7 @@
         idleSig = '';
         changes.push(now);
         changes = changes.filter(function (t) { return now - t < 2500; });
-        if (snap.hasPatch || snap.codes.length > 0 || changes.length >= 2 || !!stopEl) {
+        if (snap.hasPatch || hasFileTags || snap.codes.length > 0 || changes.length >= 2 || !!stopEl) {
           wasGen = true;
         }
       } else {
@@ -693,7 +695,7 @@
       }
 
       var _rt = snap.text || ''; var hasEndToken = snap.hasPatch && _rt.lastIndexOf('===END_PATCH===') > _rt.lastIndexOf('===SPLIT===');
-      var hasFooterActions = !stopEl && snap.hasPatch && !!(snap.replyEl && snap.replyEl.querySelector(
+      var hasFooterActions = !stopEl && (snap.hasPatch || hasFileTags) && !!(snap.replyEl && snap.replyEl.querySelector(
         'button[aria-label*="Copy" i], button[aria-label*="Good" i], button[aria-label*="Bad" i], button[aria-label*="Share" i], [class*="response-footer"] button, [class*="action-bar"] button'
       ));
       var activeStream = !hasEndToken && (!!stopEl || (!sawStop && changes.length >= 3) || (fromMutation && sigChanged && wasGen));
@@ -720,7 +722,7 @@
         return;
       }
 
-      var hasBody = snap.hasPatch || snap.codes.length > 0 || (snap.text || '').trim().length > 20;
+      var hasBody = snap.hasPatch || hasFileTags || snap.codes.length > 0 || (snap.text || '').trim().length > 20;
       var fastDone = hasEndToken || (hasBody && ((turnSawStop && !stopEl) || hasFooterActions));
       var waitMs = hasEndToken ? 120 : (fastDone ? FAST_DONE_IDLE_MS : (nutsOn ? NUTS_IDLE_MS : NORMAL_IDLE_MS));
       if (now - idleSince < waitMs) return;

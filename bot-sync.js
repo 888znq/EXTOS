@@ -877,6 +877,18 @@
               if (extraFiles.indexOf(f) < 0) extraFiles.push(f);
             });
           });
+          /* DRVBOT_BARE_PATH_RECOVERY */
+          allPaths.forEach(function (fp) {
+            if (fp && reply.indexOf(fp) >= 0 && extraFiles.indexOf(fp) < 0) extraFiles.push(fp);
+          });
+          if (!extraFiles.length && /@part\d+\b/i.test(reply)) {
+            setStatus('\u26A1 Redirecting @partN -> exact DRVBOT files...');
+            if (!sendToAiPane('There are no @partN chunks. Reply ONLY with exact @filepath names from the DRVBOT repo (no questions), or output the patch now.')) {
+              loopStage = 'idle';
+              window.__botNutsActive = false;
+            }
+            return;
+          }
           if (extraFiles.length) {
             setStatus('\u26A1 Sending ' + extraFiles.length + ' requested file(s) -> Gemini');
             if (!sendToAiPane(buildDirectPrompt(loopInstruction, extraFiles))) {
