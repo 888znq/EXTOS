@@ -431,7 +431,7 @@
     'Scenario 11 (The Layer Fix): fixing UI issues where things are hidden or unclickable.',
     'If any variable is declared with const or let inside a function or block that gets re-executed, move the declaration outside or convert it to var. Never declare the same identifier twice in the same scope.',
     'Files loaded by the extension itself (background.js, manifest.json, rules.json, content-*.js) reload the whole extension when patched. Never put a line longer than 3000 characters or a base64 blob in a patch.',
-    'OUTPUT RULE (strict, the tool reads your reply by machine): your reply is exactly ONE fenced code block with the whole patch in it, preceded by at most ONE plain sentence naming the confirmed cause. Nothing at all after the fence and nothing between fences. Never put prose, comments about the patch, warnings, error messages or annotations inside the fence. A patch written outside a fenced code block is rejected. If you have a concern about the existing code, state it in that one plain sentence BEFORE the fence, never inside it.',
+    'OUTPUT RULE (strict, the tool reads your reply by machine): your reply is exactly ONE fenced code block with the whole patch in it, preceded by at most ONE plain sentence naming the confirmed cause. Nothing between fences. Immediately after the closing fence, output only the single line ===END_PATCH=== (nothing else after it) so the tool applies the patch immediately. Never put prose, comments about the patch, warnings, error messages or annotations inside the fence. A patch written outside a fenced code block is rejected. If you have a concern about the existing code, state it in that one plain sentence BEFORE the fence, never inside it.',
     'ROOT-CAUSE RULE: never patch from a guess. Before any patch, trace the cause end to end: what produces the behaviour, what calls, overrides, saves or restores it, and what runs it at startup. Only if a needed modular file is missing from the attached files, reply with ONLY its @filepath (for example @js/browser-bars.js or @css/site-manager.css, never @partN) and NO patch. Once confirmed, give ONE definitive set of blocks (no alternatives, no apply-this-if options) and put one plain sentence naming the confirmed cause before the code.',
     'Before you give me the solution, double-check that you have not left any bracket } or parenthesis ) unclosed.]'
   ].join('\n') + '\n';
@@ -1392,103 +1392,89 @@
   }
 
 ;(function () {
-  if (window.__extFlashEvent) return;
-  /* EXTOS_VISUAL_EVENT_FLASH */
-  var PALETTE = {
-    info: { c: '#00d4ff', g: 'rgba(0,212,255,0.40)' },
-    send: { c: '#ffd400', g: 'rgba(255,212,0,0.40)' },
-    ok:   { c: '#00ff85', g: 'rgba(0,255,133,0.44)' },
-    err:  { c: '#ff4d6d', g: 'rgba(255,77,109,0.48)' }
-  };
-  var hideTimer = null;
-  var lastSig = '';
-  var lastAt = 0;
+  if (window.__extFlashEvent && window.__extFlashEvent.__devHtmlPort) return;
+  /* EXTOS_OLD_DEVHTML_FLASH */
+  var FLASH_CSS  = "/* Full-app visual flash banner (uses #ext-dp-flash so index.html #toast overrides never affect it) */\n  #ext-dp-flash {\n    --fc:#00E5FF;\n    --fc-rgb:0,229,255;\n    position:fixed;\n    inset:0;\n    z-index:9999;\n    display:flex;\n    align-items:center;\n    justify-content:center;\n    padding:20px;\n    pointer-events:none;\n    opacity:0;\n    transition:opacity .2s ease-out;\n    background:radial-gradient(circle at center, rgba(var(--fc-rgb),.22) 0%, rgba(0,4,50,.55) 70%, rgba(var(--fc-rgb),.28) 100%);\n    box-shadow:inset 0 0 0 5px var(--fc), inset 0 0 70px rgba(var(--fc-rgb),.45);\n  }\n  #ext-dp-flash.show { opacity:1; }\n  #ext-dp-flash.pulse { animation:dpFlashEdge .45s ease-out; }\n  #ext-dp-flash[data-tone=\"ok\"]   { --fc:#00FF85; --fc-rgb:0,255,133; }\n  #ext-dp-flash[data-tone=\"info\"] { --fc:#00E5FF; --fc-rgb:0,229,255; }\n  #ext-dp-flash[data-tone=\"warn\"] { --fc:#FFD400; --fc-rgb:255,212,0; }\n  #ext-dp-flash[data-tone=\"err\"]  { --fc:#FF3D5A; --fc-rgb:255,61,90; }\n  #ext-dp-flashBox {\n    max-width:min(88vw, 760px);\n    padding:18px 28px;\n    border:2px solid var(--fc);\n    border-radius:14px;\n    background:rgba(0,4,50,.94);\n    box-shadow:0 0 36px rgba(var(--fc-rgb),.45), 0 12px 36px rgba(0,0,0,.65);\n    text-align:center;\n    font-family:ui-monospace,Menlo,Consolas,monospace;\n    transform:scale(.94);\n    transition:transform .16s ease-out;\n  }\n  #ext-dp-flash.show #ext-dp-flashBox { transform:scale(1); }\n  #ext-dp-flash-title {\n    color:var(--fc);\n    font-size:clamp(22px, 4.2vw, 46px);\n    font-weight:800;\n    letter-spacing:.08em;\n    line-height:1.15;\n    text-transform:uppercase;\n    text-shadow:0 0 18px rgba(var(--fc-rgb),.55);\n  }\n  #ext-dp-flash-sub {\n    margin-top:8px;\n    color:#ffffff;\n    font-size:clamp(12px, 1.7vw, 19px);\n    font-weight:600;\n    line-height:1.35;\n    word-break:break-word;\n    opacity:.95;\n  }\n  #ext-dp-flash-sub:empty { display:none; }\n  @keyframes dpFlashEdge {\n    0%   { box-shadow:inset 0 0 0 16px var(--fc), inset 0 0 140px rgba(var(--fc-rgb),.85); }\n    100% { box-shadow:inset 0 0 0 5px var(--fc), inset 0 0 70px rgba(var(--fc-rgb),.45); }\n  }\n#ext-dp-flash { z-index: 2147483647 !important; pointer-events: none !important; }";
+  var FLASH_HTML = "\u003cdiv id=\"ext-dp-flash\" data-tone=\"info\" aria-live=\"polite\"\u003e\u003cdiv id=\"ext-dp-flashBox\"\u003e\u003cdiv id=\"ext-dp-flash-title\"\u003e\u003c/div\u003e\u003cdiv id=\"ext-dp-flash-sub\"\u003e\u003c/div\u003e\u003c/div\u003e\u003c/div\u003e";
+  var hideTimer  = 0;
+  var lastSig    = '';
+  var lastAt     = 0;
 
-  function ensureUi() {
+  function ensureFlashDom() {
     var root = document.body || document.documentElement;
     if (!root) return null;
-    if (!document.getElementById('ext-event-flash-css')) {
+    if (!document.getElementById('ext-dp-flash-css')) {
       var st = document.createElement('style');
-      st.id = 'ext-event-flash-css';
-      st.textContent =
-        '@keyframes extEvRing{0%{opacity:0.95}35%{opacity:0.55}100%{opacity:0}}' +
-        '@keyframes extEvPop{0%{transform:translateY(-6px) scale(0.97)}100%{transform:translateY(0) scale(1)}}' +
-        '#ext-event-flash-ring{position:fixed;inset:0;pointer-events:none;z-index:2147483646;opacity:0;' +
-        'box-shadow:inset 0 0 0 4px var(--ef-c,#00d4ff),inset 0 0 46px var(--ef-g,rgba(0,212,255,0.4));}' +
-        '#ext-event-flash-ring.go{animation:extEvRing 560ms ease-out forwards;}' +
-        '#ext-event-flash-pill{position:fixed;top:14px;right:14px;z-index:2147483647;pointer-events:none;' +
-        'display:flex;align-items:center;gap:8px;max-width:min(440px,88vw);padding:8px 12px;border-radius:10px;' +
-        'background:rgba(0,4,50,0.95);color:#ffffff;border:1.5px solid var(--ef-c,#00d4ff);' +
-        'box-shadow:0 8px 28px rgba(0,0,0,0.58),0 0 20px var(--ef-g,rgba(0,212,255,0.38));' +
-        'font:600 12px/1.3 system-ui,-apple-system,sans-serif;opacity:0;transform:translateY(-6px);' +
-        'transition:opacity 180ms ease,transform 180ms ease;}' +
-        '#ext-event-flash-pill.show{opacity:1;transform:translateY(0);}' +
-        '#ext-event-flash-pill.pop{animation:extEvPop 220ms ease-out;}' +
-        '#ext-event-flash-pill .ef-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto;background:var(--ef-c,#00d4ff);box-shadow:0 0 9px var(--ef-c,#00d4ff);}' +
-        '#ext-event-flash-pill .ef-src{padding:1px 6px;border-radius:5px;background:var(--ef-c,#00d4ff);color:#000432;font:800 10px/1.4 system-ui,sans-serif;letter-spacing:0.04em;flex:0 0 auto;}' +
-        '#ext-event-flash-pill .ef-msg{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}';
+      st.id = 'ext-dp-flash-css';
+      st.textContent = FLASH_CSS;
       (document.head || document.documentElement).appendChild(st);
     }
-    var ring = document.getElementById('ext-event-flash-ring');
-    if (!ring) {
-      ring = document.createElement('div');
-      ring.id = 'ext-event-flash-ring';
-      root.appendChild(ring);
+    var el = document.getElementById('ext-dp-flash');
+    if (!el) {
+      var wrap = document.createElement('div');
+      wrap.innerHTML = FLASH_HTML;
+      el = wrap.firstElementChild;
+      if (el) root.appendChild(el);
     }
-    var pill = document.getElementById('ext-event-flash-pill');
-    if (!pill) {
-      pill = document.createElement('div');
-      pill.id = 'ext-event-flash-pill';
-      pill.innerHTML = '<span class="ef-dot"></span><span class="ef-src"></span><span class="ef-msg"></span>';
-      root.appendChild(pill);
-    }
-    return { ring: ring, pill: pill };
+    var tEl = document.getElementById('ext-dp-flash-title');
+    var sEl = document.getElementById('ext-dp-flash-sub');
+    return (el && tEl && sEl) ? { el: el, tEl: tEl, sEl: sEl } : null;
   }
 
-  function inferTone(msg, explicitTone) {
-    if (explicitTone && PALETTE[explicitTone]) return explicitTone;
-    var s = String(msg || '');
-    if (explicitTone === 'err' || /fail|error|invalid|conflict|missing|no patch|too large|could not|open gemini|no drvbot/i.test(s)) return 'err';
-    if (explicitTone === 'ok' || /pushed|saved|ready|armed|verified|deploying|synced|changed nothing/i.test(s)) return 'ok';
-    if (/sending|waiting|prompt/i.test(s)) return 'send';
-    return 'info';
+  function classifyEvent(source, rawMsg, explicitTone) {
+    var src = String(source || 'EXTOS').toUpperCase();
+    var msg = String(rawMsg || '').replace(/\s+/g, ' ').trim();
+    var tone = 'info';
+    if (explicitTone === 'err' || explicitTone === 'ok' || explicitTone === 'warn' || explicitTone === 'info') {
+      tone = explicitTone;
+    } else if (explicitTone === 'send') {
+      tone = 'warn';
+    } else if (/fail|error|invalid|conflict|missing|blocked|no patch|too large|could not|open gemini|no drvbot|stopped/i.test(msg)) {
+      tone = 'err';
+    } else if (/pushed|saved|ready|armed|verified|deploying|without errors|reconnected|linked|changed nothing/i.test(msg)) {
+      tone = 'ok';
+    } else if (/sending|sent to ai|payload|waiting|building|checking/i.test(msg)) {
+      tone = 'warn';
+    }
+
+    var stage = 'EVENT';
+    if (tone === 'err') stage = 'ERROR';
+    else if (/pushed|deploying/i.test(msg)) stage = 'PUSHED';
+    else if (/pushing/i.test(msg)) stage = 'PUSHING';
+    else if (/patched|applying|saving/i.test(msg)) stage = 'APPLYING PATCH';
+    else if (/reply|finished/i.test(msg)) stage = 'AI REPLY READY';
+    else if (/sending|sent to ai|direct payload|auto-patch/i.test(msg)) stage = 'PAYLOAD SENT';
+    else if (/syncing|comparing/i.test(msg)) stage = 'SYNCING';
+    else if (/ready|armed|verified|loaded|linked|reconnected/i.test(msg)) stage = 'READY';
+
+    var ms = (tone === 'err') ? 4500 : (tone === 'ok' ? 3600 : 2400);
+    return { title: src + ' \u00B7 ' + stage, sub: msg, tone: tone, ms: ms };
   }
 
-  window.__extFlashEvent = function (source, msg, tone) {
+  window.__extFlashEvent = function (source, msg, tone, msOverride) {
     var text = String(msg || '').replace(/\s+/g, ' ').trim();
     if (!text) return;
-    var src = String(source || 'EXTOS').toUpperCase();
-    var t = inferTone(text, tone);
+    var info = classifyEvent(source, text, tone);
     var now = Date.now();
-    var sig = src + '|' + t + '|' + text;
-    if (sig === lastSig && now - lastAt < 350) return;
+    var sig = info.title + '|' + info.tone + '|' + info.sub;
+    if (sig === lastSig && now - lastAt < 300) return;
     lastSig = sig;
     lastAt = now;
 
-    var ui = ensureUi();
+    var ui = ensureFlashDom();
     if (!ui) return;
-    var p = PALETTE[t] || PALETTE.info;
-
-    ui.ring.style.setProperty('--ef-c', p.c);
-    ui.ring.style.setProperty('--ef-g', p.g);
-    ui.ring.classList.remove('go');
-    void ui.ring.offsetWidth;
-    ui.ring.classList.add('go');
-
-    ui.pill.style.setProperty('--ef-c', p.c);
-    ui.pill.style.setProperty('--ef-g', p.g);
-    ui.pill.querySelector('.ef-src').textContent = src;
-    ui.pill.querySelector('.ef-msg').textContent = text;
-    ui.pill.classList.add('show');
-    ui.pill.classList.remove('pop');
-    void ui.pill.offsetWidth;
-    ui.pill.classList.add('pop');
-
+    ui.el.setAttribute('data-tone', info.tone);
+    ui.tEl.textContent = info.title;
+    ui.sEl.textContent = info.sub;
+    ui.el.classList.remove('pulse');
+    void ui.el.offsetWidth;
+    ui.el.classList.add('show', 'pulse');
     clearTimeout(hideTimer);
     hideTimer = setTimeout(function () {
-      ui.pill.classList.remove('show');
-    }, (t === 'err' || t === 'ok') ? 5200 : 3400);
+      ui.el.classList.remove('show', 'pulse');
+    }, msOverride || info.ms);
   };
+  window.__extFlashEvent.__devHtmlPort = true;
 
   function wrapGlobal(name, handler) {
     if (typeof window[name] !== 'function' || window[name].__extFlashWrapped) return;
@@ -1502,24 +1488,22 @@
   }
 
   function installHooks() {
-    wrapGlobal('devToast', function (msg) {
-      if (msg) window.__extFlashEvent('EXTOS', String(msg));
+    wrapGlobal('devToast', function (msg, dur) {
+      if (msg) window.__extFlashEvent('EXTOS', String(msg), '', dur);
     });
     wrapGlobal('devShowErr', function (msg) {
-      if (msg) window.__extFlashEvent('EXTOS', String(msg).split('\n')[0], 'err');
+      if (msg) window.__extFlashEvent('EXTOS', String(msg).split('\n')[0], 'err', 4800);
     });
     wrapGlobal('devLog', function (tag, msg) {
       var tg = String(tag || '').toUpperCase();
       if (tg === 'SEND' || tg === 'REPLY' || tg === 'SYNC' || tg === 'RELOAD' || tg === 'ERROR') {
-        window.__extFlashEvent('EXTOS', tg + ': ' + String(msg || ''), tg === 'ERROR' ? 'err' : (tg === 'SEND' ? 'send' : 'info'));
+        window.__extFlashEvent('EXTOS', tg + ': ' + String(msg || ''), tg === 'ERROR' ? 'err' : (tg === 'SEND' ? 'warn' : 'info'));
       }
     });
   }
 
   installHooks();
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', installHooks);
-  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', installHooks);
   window.addEventListener('load', installHooks);
 
   window.addEventListener('message', function (e) {
@@ -1527,14 +1511,14 @@
     if (!d || typeof d !== 'object') return;
     if (window.__botNutsActive) return;
     if (typeof d.aiError === 'string' && d.aiError) {
-      window.__extFlashEvent('EXTOS', 'AI error: ' + d.aiError.slice(0, 80), 'err');
+      window.__extFlashEvent('EXTOS', 'AI error: ' + d.aiError.slice(0, 80), 'err', 4800);
       return;
     }
     if (d.aiReply && d.aiFinal === true) {
       var txt = String(d.aiReply || '');
       var hasSplit = Array.isArray(d.aiCode) && d.aiCode.some(function (c) { return String(c).indexOf('===SPLIT===') >= 0; });
       if (hasSplit || txt.indexOf('===SPLIT===') >= 0) {
-        window.__extFlashEvent('EXTOS', 'AI patch reply received - applying...', 'info');
+        window.__extFlashEvent('EXTOS', 'AI reply received - applying patch...', 'info', 2600);
       }
     }
   });

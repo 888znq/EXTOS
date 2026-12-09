@@ -589,7 +589,7 @@
     var allPaths = botEditablePaths();
     var sel = (Array.isArray(explicitPaths) && explicitPaths.length) ? botSortPaths(explicitPaths) : selectBotFiles(instruction);
     var blocks = sel.map(function (fp) {
-      return TOK_FILE_OPEN + fp + TOK_FILE_CLOSE + '\n' + String(files[fp] || '');
+      return (TOK_FILE_OPEN + fp + TOK_FILE_CLOSE + '\n' + String(files[fp] || '')) + '\n\nIMPORTANT: Immediately after the closing triple-backtick fence of your patch, output only the single line ===END_PATCH=== so the patch applies immediately.';
     });
     var rest = allPaths.filter(function (fp) { return sel.indexOf(fp) < 0; });
     var restNote = rest.length

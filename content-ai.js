@@ -559,7 +559,11 @@
     var NORMAL_IDLE_MS = 1200;
     var nutsOn = false;
     var wasGen = false;
+    /* FAST_STREAM_DONE_BYPASS */
+    var FAST_DONE_IDLE_MS = 250;
+    var FAST_SETTLE_MS = 150;
     var sawStop = false;
+    var turnSawStop = false;
     var lastSig = '';
     var idleSig = '';
     var idleSince = 0;
@@ -608,9 +612,12 @@
       var key = snap.sig;
       if (key === lastKey) return;
       lastKey = key;
+      /* STRIP_END_PATCH_TOKEN */
+      var cleanText = text.replace(/\r?\n?===END_PATCH===/g, '');
+      var cleanCodes = snap.codes.map(function (c) { return String(c || '').replace(/\r?\n?===END_PATCH===/g, ''); });
       up({
-        aiReply: text,
-        aiCode: snap.codes,
+        aiReply: cleanText,
+        aiCode: cleanCodes,
         aiSite: siteId,
         aiFinal: isFinal === true
       });
@@ -627,6 +634,7 @@
       T0 = Date.now();
       wasGen = false;
       sawStop = false;
+      turnSawStop = false;
       idleSince = 0;
       idleSig = '';
       lastChangeAt = 0;
@@ -657,7 +665,7 @@
 
       var now = Date.now();
       var stopEl = findStopSignal();
-      if (stopEl) sawStop = true;
+      if (stopEl) { sawStop = true; turnSawStop = true; }
 
       var snap = buildSnapshot();
       var warmingUp = (now - T0 < 4000) && !wasGen;
@@ -684,7 +692,11 @@
         changes = changes.filter(function (t) { return now - t < 2500; });
       }
 
-      var activeStream = !!stopEl || (!sawStop && changes.length >= 3) || (fromMutation && sigChanged && wasGen);
+      var _rt = snap.text || ''; var hasEndToken = snap.hasPatch && _rt.lastIndexOf('===END_PATCH===') > _rt.lastIndexOf('===SPLIT===');
+      var hasFooterActions = !stopEl && snap.hasPatch && !!(snap.replyEl && snap.replyEl.querySelector(
+        'button[aria-label*="Copy" i], button[aria-label*="Good" i], button[aria-label*="Bad" i], button[aria-label*="Share" i], [class*="response-footer"] button, [class*="action-bar"] button'
+      ));
+      var activeStream = !hasEndToken && (!!stopEl || (!sawStop && changes.length >= 3) || (fromMutation && sigChanged && wasGen));
       if (activeStream) {
         wasGen = true;
         idleSince = 0;
@@ -708,7 +720,9 @@
         return;
       }
 
-      var waitMs = nutsOn ? NUTS_IDLE_MS : NORMAL_IDLE_MS;
+      var hasBody = snap.hasPatch || snap.codes.length > 0 || (snap.text || '').trim().length > 20;
+      var fastDone = hasEndToken || (hasBody && ((turnSawStop && !stopEl) || hasFooterActions));
+      var waitMs = hasEndToken ? 120 : (fastDone ? FAST_DONE_IDLE_MS : (nutsOn ? NUTS_IDLE_MS : NORMAL_IDLE_MS));
       if (now - idleSince < waitMs) return;
 
       wasGen = false;
@@ -722,7 +736,8 @@
         settleTimer = setTimeout(function () {
           settleTimer = 0;
           var verify = buildSnapshot();
-          if (findStopSignal() || verify.sig !== expectedSig) {
+          var _vt = verify.text || ''; var vEnd = verify.hasPatch && _vt.lastIndexOf('===END_PATCH===') > _vt.lastIndexOf('===SPLIT===');
+          if (!vEnd && (findStopSignal() || verify.sig !== expectedSig)) {
             lastSig = verify.sig;
             lastChangeAt = Date.now();
             wasGen = true;
@@ -731,9 +746,11 @@
             pingStreaming();
             return;
           }
+          turnSawStop = false;
           report(true, verify);
-        }, 600);
+        }, fastDone ? FAST_SETTLE_MS : 600);
       } else {
+        turnSawStop = false;
         report(false, snap);
       }
     }
