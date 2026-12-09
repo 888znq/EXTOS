@@ -1390,3 +1390,152 @@
       }
     }, 1500);
   }
+
+;(function () {
+  if (window.__extFlashEvent) return;
+  /* EXTOS_VISUAL_EVENT_FLASH */
+  var PALETTE = {
+    info: { c: '#00d4ff', g: 'rgba(0,212,255,0.40)' },
+    send: { c: '#ffd400', g: 'rgba(255,212,0,0.40)' },
+    ok:   { c: '#00ff85', g: 'rgba(0,255,133,0.44)' },
+    err:  { c: '#ff4d6d', g: 'rgba(255,77,109,0.48)' }
+  };
+  var hideTimer = null;
+  var lastSig = '';
+  var lastAt = 0;
+
+  function ensureUi() {
+    var root = document.body || document.documentElement;
+    if (!root) return null;
+    if (!document.getElementById('ext-event-flash-css')) {
+      var st = document.createElement('style');
+      st.id = 'ext-event-flash-css';
+      st.textContent =
+        '@keyframes extEvRing{0%{opacity:0.95}35%{opacity:0.55}100%{opacity:0}}' +
+        '@keyframes extEvPop{0%{transform:translateY(-6px) scale(0.97)}100%{transform:translateY(0) scale(1)}}' +
+        '#ext-event-flash-ring{position:fixed;inset:0;pointer-events:none;z-index:2147483646;opacity:0;' +
+        'box-shadow:inset 0 0 0 4px var(--ef-c,#00d4ff),inset 0 0 46px var(--ef-g,rgba(0,212,255,0.4));}' +
+        '#ext-event-flash-ring.go{animation:extEvRing 560ms ease-out forwards;}' +
+        '#ext-event-flash-pill{position:fixed;top:14px;right:14px;z-index:2147483647;pointer-events:none;' +
+        'display:flex;align-items:center;gap:8px;max-width:min(440px,88vw);padding:8px 12px;border-radius:10px;' +
+        'background:rgba(0,4,50,0.95);color:#ffffff;border:1.5px solid var(--ef-c,#00d4ff);' +
+        'box-shadow:0 8px 28px rgba(0,0,0,0.58),0 0 20px var(--ef-g,rgba(0,212,255,0.38));' +
+        'font:600 12px/1.3 system-ui,-apple-system,sans-serif;opacity:0;transform:translateY(-6px);' +
+        'transition:opacity 180ms ease,transform 180ms ease;}' +
+        '#ext-event-flash-pill.show{opacity:1;transform:translateY(0);}' +
+        '#ext-event-flash-pill.pop{animation:extEvPop 220ms ease-out;}' +
+        '#ext-event-flash-pill .ef-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto;background:var(--ef-c,#00d4ff);box-shadow:0 0 9px var(--ef-c,#00d4ff);}' +
+        '#ext-event-flash-pill .ef-src{padding:1px 6px;border-radius:5px;background:var(--ef-c,#00d4ff);color:#000432;font:800 10px/1.4 system-ui,sans-serif;letter-spacing:0.04em;flex:0 0 auto;}' +
+        '#ext-event-flash-pill .ef-msg{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}';
+      (document.head || document.documentElement).appendChild(st);
+    }
+    var ring = document.getElementById('ext-event-flash-ring');
+    if (!ring) {
+      ring = document.createElement('div');
+      ring.id = 'ext-event-flash-ring';
+      root.appendChild(ring);
+    }
+    var pill = document.getElementById('ext-event-flash-pill');
+    if (!pill) {
+      pill = document.createElement('div');
+      pill.id = 'ext-event-flash-pill';
+      pill.innerHTML = '<span class="ef-dot"></span><span class="ef-src"></span><span class="ef-msg"></span>';
+      root.appendChild(pill);
+    }
+    return { ring: ring, pill: pill };
+  }
+
+  function inferTone(msg, explicitTone) {
+    if (explicitTone && PALETTE[explicitTone]) return explicitTone;
+    var s = String(msg || '');
+    if (explicitTone === 'err' || /fail|error|invalid|conflict|missing|no patch|too large|could not|open gemini|no drvbot/i.test(s)) return 'err';
+    if (explicitTone === 'ok' || /pushed|saved|ready|armed|verified|deploying|synced|changed nothing/i.test(s)) return 'ok';
+    if (/sending|waiting|prompt/i.test(s)) return 'send';
+    return 'info';
+  }
+
+  window.__extFlashEvent = function (source, msg, tone) {
+    var text = String(msg || '').replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    var src = String(source || 'EXTOS').toUpperCase();
+    var t = inferTone(text, tone);
+    var now = Date.now();
+    var sig = src + '|' + t + '|' + text;
+    if (sig === lastSig && now - lastAt < 350) return;
+    lastSig = sig;
+    lastAt = now;
+
+    var ui = ensureUi();
+    if (!ui) return;
+    var p = PALETTE[t] || PALETTE.info;
+
+    ui.ring.style.setProperty('--ef-c', p.c);
+    ui.ring.style.setProperty('--ef-g', p.g);
+    ui.ring.classList.remove('go');
+    void ui.ring.offsetWidth;
+    ui.ring.classList.add('go');
+
+    ui.pill.style.setProperty('--ef-c', p.c);
+    ui.pill.style.setProperty('--ef-g', p.g);
+    ui.pill.querySelector('.ef-src').textContent = src;
+    ui.pill.querySelector('.ef-msg').textContent = text;
+    ui.pill.classList.add('show');
+    ui.pill.classList.remove('pop');
+    void ui.pill.offsetWidth;
+    ui.pill.classList.add('pop');
+
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(function () {
+      ui.pill.classList.remove('show');
+    }, (t === 'err' || t === 'ok') ? 5200 : 3400);
+  };
+
+  function wrapGlobal(name, handler) {
+    if (typeof window[name] !== 'function' || window[name].__extFlashWrapped) return;
+    var orig = window[name];
+    var wrapped = function () {
+      try { handler.apply(this, arguments); } catch (e) {}
+      return orig.apply(this, arguments);
+    };
+    wrapped.__extFlashWrapped = true;
+    window[name] = wrapped;
+  }
+
+  function installHooks() {
+    wrapGlobal('devToast', function (msg) {
+      if (msg) window.__extFlashEvent('EXTOS', String(msg));
+    });
+    wrapGlobal('devShowErr', function (msg) {
+      if (msg) window.__extFlashEvent('EXTOS', String(msg).split('\n')[0], 'err');
+    });
+    wrapGlobal('devLog', function (tag, msg) {
+      var tg = String(tag || '').toUpperCase();
+      if (tg === 'SEND' || tg === 'REPLY' || tg === 'SYNC' || tg === 'RELOAD' || tg === 'ERROR') {
+        window.__extFlashEvent('EXTOS', tg + ': ' + String(msg || ''), tg === 'ERROR' ? 'err' : (tg === 'SEND' ? 'send' : 'info'));
+      }
+    });
+  }
+
+  installHooks();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', installHooks);
+  }
+  window.addEventListener('load', installHooks);
+
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (window.__botNutsActive) return;
+    if (typeof d.aiError === 'string' && d.aiError) {
+      window.__extFlashEvent('EXTOS', 'AI error: ' + d.aiError.slice(0, 80), 'err');
+      return;
+    }
+    if (d.aiReply && d.aiFinal === true) {
+      var txt = String(d.aiReply || '');
+      var hasSplit = Array.isArray(d.aiCode) && d.aiCode.some(function (c) { return String(c).indexOf('===SPLIT===') >= 0; });
+      if (hasSplit || txt.indexOf('===SPLIT===') >= 0) {
+        window.__extFlashEvent('EXTOS', 'AI patch reply received - applying...', 'info');
+      }
+    }
+  });
+})();

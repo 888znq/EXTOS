@@ -321,6 +321,10 @@
     }
 
   function setStatus(txt, kind) {
+    /* DRVBOT_VISUAL_EVENT_FLASH */
+    if (typeof window.__extFlashEvent === 'function' && txt && !/Fetching\s+\d+\/\d+/i.test(String(txt))) {
+      window.__extFlashEvent('DRVBOT', String(txt), kind);
+    }
     if (!statusEl) return;
     statusEl.textContent = txt;
     statusEl.style.color = kind === 'err' ? '#ff6b6b' : (kind === 'ok' ? '#00ff85' : '#ffffff');
@@ -861,6 +865,7 @@
         if (sig === lastReplySig) return;
         lastReplySig = sig;
 
+        if (typeof window.__extFlashEvent === 'function') window.__extFlashEvent('DRVBOT', 'AI reply received - parsing patch...', 'info');
         if (patchSrc.indexOf(TOK_SPLIT) >= 0 && parsePatch(patchSrc).length) {
           applyAndPush(patchSrc);
         } else {
