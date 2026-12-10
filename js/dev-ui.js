@@ -7,19 +7,20 @@
     devToast(fin ? '🥜 Reply finished: applying patch…' : '🥜 Making sure the reply is complete…', 3000);
     devNutsTimer = setTimeout(function () {
       devNutsTimer = 0;
-      if (!devNuts) return;
+      if (!devNuts || !devLoopArmed) return;
       const sig = patch.length + ':' + patch.slice(0, 60) + ':' + patch.slice(-60);
       if (sig === devNutsSeen) { devToast('🥜 Same patch already applied, skipped', 3000); return; }
-      devNutsSeen = sig;
+      devSetNutsSeen(sig);
       devApplyText(patch);
     }, fin ? 250 : 2500);
   }
   // kind: 'patch' (not applied, nothing changed) or 'runtime' (applied, but the page throws)
   function devNutsSendError(msg, kind, extra) {
-    if (!devNuts) return;
-    if (devTries + 1 > DEV_ERR_MAX) { devToast('🥜 Auto-fix stopped after ' + DEV_ERR_MAX + ' failed tries: fix it by hand (use Copy error)', 8000); return; }
+    if (!devNuts || !devLoopArmed) return;
+    if (devTries + 1 > DEV_ERR_MAX) { devToast('🥜 Auto-fix stopped after ' + DEV_ERR_MAX + ' failed tries: fix it by hand (use Copy error)', 8000); devSetArmed(false); return; }
     devSetTries(devTries + 1);
-    devNutsSeen = '';
+    devSetNutsSeen('');
+    devSetArmed(true);
     let r;
     if (kind === 'runtime') {
       r = 'RUNTIME ERROR after your last patch: the patch was applied and saved, but the extension page now throws.\n\n' + msg + '\n\n' + (extra ? 'CODE AROUND THE ERROR:\n\n' + extra + '\n\n' : '') +
@@ -56,10 +57,14 @@
     if (patch) {
       devTagRounds = 0;
       devLastPatch = patch;
-      if (devNuts) devNutsApply(patch, d.aiFinal === true);
+      if (devNuts) {
+        if (!devLoopArmed) return;
+        devNutsApply(patch, d.aiFinal === true);
+      }
       else devToast(devAuto ? '\uD83D\uDCCB Patch ready: copy the AI reply and it applies by itself (or press \u2318)' : '\uD83D\uDCCB Patch ready: press \u2318 to apply it', 5000);
       return;
     }
+    if (devNuts && !devLoopArmed) return;
     if (text.length > 5000 || text.indexOf('DIRECT MODULAR CODE') >= 0 || text.indexOf('PATCH ERROR') >= 0) return;
 
     const sig = text.length + ':' + text.slice(0, 40) + ':' + text.slice(-80);
@@ -145,7 +150,7 @@
           if (!text.trim() || /^\s*PATCH ERROR/.test(text) || text.indexOf('DIRECT MODULAR CODE') >= 0 || text.indexOf('Surgery Scenarios') >= 0) return;
           if (text.indexOf(DEV_SPLIT) >= 0) {
             devLastPatch = text;
-            devNutsSeen = '';
+            devSetNutsSeen('');
             devApplyText(text).then(function (ok) {
               if (ok) { devLastPatch = ''; devSetReq(''); devTags = []; devSeenReply = ''; }
             });
@@ -177,7 +182,7 @@
       }
       const txt = errs.slice(0, 5).map(function (e) { return devFmtErr(e); }).join('\n');
       devToast('⚠️ New error after the patch (' + errs.length + '): ' + errs[0].m.slice(0, 60), 6000);
-      if (!devNuts) return;
+      if (!devNuts || !devLoopArmed) return;
       let extra = '';
       try {
         const e1 = errs[0];
@@ -596,9 +601,10 @@
       window.__nutsMode = devNuts;
       clearTimeout(devNutsTimer);
       devNutsTimer = 0;
-      devNutsSeen = '';
+      devSetNutsSeen('');
       try { sessionStorage.setItem('split-view:dev-nuts', devNuts ? '1' : '0'); } catch (e) {}
       if (devNuts) devSetTries(0);
+      else devSetArmed(false);
       devPostNuts(devNuts);
       if (typeof window.__broadcastNutsMode === 'function') window.__broadcastNutsMode(devNuts);
       paintNuts();

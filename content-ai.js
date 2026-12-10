@@ -569,6 +569,7 @@
     var idleSince = 0;
     var lastChangeAt = 0;
     var lastKey = '';
+    var lastPatchKey = '';
     var lastStreamPing = 0;
     var lastScrollAt = 0;
     var changes = [];
@@ -615,6 +616,14 @@
       /* STRIP_END_PATCH_TOKEN */
       var cleanText = text.replace(/\r?\n?===END_PATCH===/g, '');
       var cleanCodes = snap.codes.map(function (c) { return String(c || '').replace(/\r?\n?===END_PATCH===/g, ''); });
+      var patchCodes = cleanCodes.filter(function (c) { return c.indexOf('===SPLIT===') >= 0; });
+      var patchBody = patchCodes.length ? patchCodes.join('\n===BLOCK===\n') : (cleanText.indexOf('===SPLIT===') >= 0 ? cleanText : '');
+      if (patchBody) {
+        var pNorm = patchBody.replace(/\r\n/g, '\n').trim();
+        var pKey = pNorm.length + ':' + pNorm.slice(0, 80) + ':' + pNorm.slice(-80);
+        if (pKey === lastPatchKey) return;
+        lastPatchKey = pKey;
+      }
       up({
         aiReply: cleanText,
         aiCode: cleanCodes,
@@ -646,6 +655,7 @@
         var snap = buildSnapshot();
         lastSig = snap.sig;
         lastKey = snap.sig;
+        lastPatchKey = '';
         if (detectAiInterface()) announceReady();
       }, 1500);
     }
@@ -899,6 +909,7 @@
           return;
         }
         wasGen = true;
+        lastPatchKey = '';
         idleSince = 0;
         idleSig = '';
         lastChangeAt = Date.now();

@@ -25,6 +25,7 @@
   var nutsOn = false;
   var busy = false;
   var tries = 0;
+  var loopArmed = false;
   var req = '';
   var tags = [];
   var sent = [];
@@ -36,6 +37,7 @@
     nutsOn = sessionStorage.getItem('ext-bot-nuts') === '1';
     req = sessionStorage.getItem('ext-bot-req') || '';
     tries = Number(sessionStorage.getItem('ext-bot-tries') || 0) || 0;
+    loopArmed = sessionStorage.getItem('ext-bot-armed') === '1';
   } catch (e) {}
 
   function up(msg) {
@@ -47,6 +49,7 @@
       sessionStorage.setItem('ext-bot-nuts', nutsOn ? '1' : '0');
       sessionStorage.setItem('ext-bot-req', req);
       sessionStorage.setItem('ext-bot-tries', String(tries));
+      sessionStorage.setItem('ext-bot-armed', loopArmed ? '1' : '0');
     } catch (e) {}
   }
 
@@ -129,6 +132,7 @@
     seenSig = '';
     seenReply = '';
     tries = 0;
+    loopArmed = true;
     if (r.hasTags) ins.value = ins.value.replace(/\s*@[\w$-]+/g, '').trim();
     if (r.idx) {
       req = text;
@@ -153,6 +157,9 @@
       botFlash('NUTS: APPLYING PATCH', 'Validating syntax, parity & canary...', 'warn', 15000);
       var r = await api('apply', { patch: patchText });
       if (r.ok) {
+        loopArmed = false;
+        clearTimeout(applyTimer);
+        applyTimer = 0;
         tries = 0;
         req = '';
         tags = [];
@@ -167,16 +174,21 @@
         }
         if (r.kind === 'page') reloadPreview();
       } else if (r.noop) {
+        loopArmed = false;
+        saveState();
         botFlash('NO CHANGES', r.error || 'NEW equals OLD', 'warn', 2600);
       } else {
         botPop('PATCH REJECTED' + (r.reasonCode ? ' [' + r.reasonCode + ']' : ''), r.error || 'failed');
-        if (nutsOn && r.report && tries < 3) {
+        if (nutsOn && loopArmed && r.report && tries < 3) {
           tries += 1;
           seenSig = '';
+          loopArmed = true;
           saveState();
           sendToGemini(r.report);
           botFlash('NUTS: AUTO-FIX ' + tries + '/3', 'Error sent back to AI pane', 'err', 3400);
         } else {
+          loopArmed = false;
+          saveState();
           botFlash('PATCH REJECTED', (r.reasonCode ? '[' + r.reasonCode + '] ' : '') + 'Stopped', 'err', 3800);
         }
       }
@@ -186,7 +198,7 @@
   }
 
   async function handleAiReply(d) {
-    if (!nutsOn || busy) return;
+    if (!nutsOn || !loopArmed || busy) return;
     var text = String(d.aiReply || '');
     var codes = (Array.isArray(d.aiCode) ? d.aiCode : []).filter(function (c) {
       return typeof c === 'string' && c.indexOf(DEV_SPLIT) >= 0;
@@ -197,7 +209,7 @@
       botFlash('NUTS: PATCH DETECTED', d.aiFinal ? 'Applying patch...' : 'Waiting for AI reply to settle...', 'info', 2600);
       applyTimer = setTimeout(function () {
         applyTimer = 0;
-        if (!nutsOn) return;
+        if (!nutsOn || !loopArmed) return;
         var sig = patch.length + ':' + patch.slice(0, 60) + ':' + patch.slice(-60);
         if (sig === seenSig) return;
         seenSig = sig;

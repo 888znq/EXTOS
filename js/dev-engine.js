@@ -403,7 +403,14 @@
   } catch (e) {}
   window.__nutsMode = devNuts;
   const devHist = { undo: [], redo: [] };
+  let devLoopArmed = false;
+  try {
+    devLoopArmed = sessionStorage.getItem('split-view:dev-armed') === '1';
+    devNutsSeen = sessionStorage.getItem('split-view:dev-nuts-seen') || '';
+  } catch (e) {}
   function devSetTries(n) { devTries = n; try { sessionStorage.setItem('split-view:dev-tries', String(n)); } catch (e) {} }
+  function devSetArmed(on) { devLoopArmed = !!on; try { sessionStorage.setItem('split-view:dev-armed', devLoopArmed ? '1' : '0'); } catch (e) {} }
+  function devSetNutsSeen(sig) { devNutsSeen = String(sig || ''); try { sessionStorage.setItem('split-view:dev-nuts-seen', devNutsSeen); } catch (e) {} }
   function devSetReq(r) { devReq = r; try { sessionStorage.setItem('split-view:dev-req', r); } catch (e) {} }
   // ════════ DEV PROMPT (Direct Modular File Mode — no INDEX MODE, no @partN) ════════
   const SUPER_PROMPT = [
@@ -835,6 +842,7 @@
         return;
       }
       sent = devSendAI(text);
+      if (sent && devNuts) devSetArmed(true);
       if (!sent && devNuts) devToast('⚠️ No AI pane found: payload copied, paste it yourself', 5000);
     }
     if (!copied && !sent) { devToast('❌ Failed to copy: click this page, then press ▲ again', 6000); return; }
@@ -850,9 +858,10 @@
       const box = $('dev-instruction');
       const instruction = (box ? box.value : '').trim();
       devSetTries(0);
-      devNutsSeen = '';
+      devSetNutsSeen('');
       const p = devMakePayload(instruction);
       if (!p) return;
+      if (devNuts) devSetArmed(true);
       await devDeliver(p.text, p.files ? p.files.length : 0);
       if (p.hasTags && box) box.value = box.value.replace(/\s*@[\w./$-]+/g, '').trim();
       if (devAuto || devNuts) { devSetReq(instruction); devTags = []; }
@@ -1268,6 +1277,14 @@
       const label = changed.map(function (f) { return devDescribe(f, before[f], devWorkspace[f]); }).join(' | ');
       await devCommit(beforeMap, label);
       devLog('PATCH', 'OK ' + blocks.length + ' block(s): ' + label);
+      devSetArmed(false);
+      devSetTries(0);
+      devSetReq('');
+      devTags = [];
+      devLastPatch = '';
+      devSeenReply = '';
+      if (typeof devTagRounds !== 'undefined') devTagRounds = 0;
+      if (devNutsTimer) { clearTimeout(devNutsTimer); devNutsTimer = 0; }
       devToast('⚡ Patched ' + changed.join(', ') + '. Saving…', 4000);
       setTimeout(savePatchedFiles, 300);
       return true;
@@ -1285,7 +1302,7 @@
       devToast('⚠️ Clipboard is empty or unreadable: copy the patch from the AI first');
       return;
     }
-    devNutsSeen = '';
+    devSetNutsSeen('');
     if (await devApplyText(text)) devLastPatch = '';
   });
   async function devWriteFile(path, content) {
