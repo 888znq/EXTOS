@@ -134,6 +134,17 @@
         kind: 'render', url: drvUrl, private: true, hasContextApi: true
       };
     }
+    /* FFTBOT_DEFAULT_URL_V1 */
+    var fftUrl = 'https://fftbot-ofa6.onrender.com';
+    if (!registry['888znq/FFTBOT']) {
+      registry['888znq/FFTBOT'] = {
+        id: '888znq/FFTBOT', owner: GH_OWNER, name: 'FFTBOT', branch: 'main',
+        kind: 'render', url: fftUrl, private: false
+      };
+    } else if (!registry['888znq/FFTBOT'].url) {
+      registry['888znq/FFTBOT'].url = fftUrl;
+      registry['888znq/FFTBOT'].kind = 'render';
+    }
   }
 
   function normUrl(u) {
@@ -166,6 +177,9 @@
     } else if (up === 'DRVBOT') {
       kind = 'render';
       url = home || 'https://drvbot-bridge-888znq.onrender.com';
+    } else if (up === 'FFTBOT') {
+      kind = 'render';
+      url = home || 'https://fftbot-ofa6.onrender.com';
     } else if (home && /onrender\.com/i.test(home)) {
       kind = 'render';
       url = home;
@@ -206,7 +220,7 @@
     });
     if (pruneMissing && list.length > 0) {
       Object.keys(registry).forEach(function (id) {
-        if (id === '888znq/EXTOS' || id === '888znq/DRVBOT') return;
+        if (id === '888znq/EXTOS' || id === '888znq/DRVBOT' || id === '888znq/FFTBOT') return;
         if (seenIds[id] || overrides[id]) return;
         delete registry[id];
       });
@@ -337,6 +351,7 @@
       function prio(x) {
         if (x.name.toUpperCase() === 'EXTOS') return 0;
         if (x.name.toUpperCase() === 'DRVBOT') return 1;
+        if (x.name.toUpperCase() === 'FFTBOT') return 1;
         if (x.kind === 'render') return 2;
         if (x.kind === 'gh-pages') return 3;
         if (x.name.toUpperCase() === 'THN') return 9;
@@ -494,8 +509,9 @@
     try { localStorage.setItem(LS_ACTIVE, selectedId); } catch (e) {}
     refreshAllTargetSelects();
     var resolved = resolveTarget(selectedId);
-    if (next !== '__auto__' && resolved && resolved.kind !== 'extos' && resolved.url) {
-      openRepoInPane(resolved);
+    if (next !== '__auto__' && resolved && resolved.kind !== 'extos') {
+      if (resolved.url) openRepoInPane(resolved);
+      else toast('\u26A0 No live URL for ' + resolved.name + ' - right-click the repo dropdown to link one', 4500);
     }
     if (resolved && resolved.kind !== 'extos') {
       syncRepo(resolved.id, false).catch(function () {});
