@@ -96,6 +96,8 @@
   var hudModelWrap = null;
   var hudModelSel = null;
   var hudTargetBtn = null;
+  var hudTargetIcon = null;
+  var hudTargetLbl = null;
   var hudMuteBtn = null;
   var micSlot = null;
   var discoveredList = [];
@@ -220,6 +222,12 @@
       '#ext-voice-bar .lv-ico:focus-visible,#ext-voice-bar .lv-ico:focus-within{outline:2px solid #ffffff;outline-offset:2px;}',
       '#ext-voice-bar .lv-ico.lh-end{border-color:#ff4d4d;color:#ff9c9c;}',
       '#ext-voice-bar .lv-ico.lh-muted{background:#ffd400;border-color:#ffd400;color:#000432;}',
+      /* prompt-target switch: shows which target is selected (label + colour) */
+      '#ext-voice-bar .lv-ico.lv-target{width:auto;min-width:32px;padding:0 9px 0 7px;gap:4px;border-radius:16px;}',
+      '#ext-voice-bar .lv-target .lv-tgt-lbl{font-size:11px;font-weight:700;letter-spacing:0.4px;line-height:1;white-space:nowrap;}',
+      '#ext-voice-bar .lv-target[data-tgt="ext"]{background:#4dd2ff;border-color:#4dd2ff;color:#000432;}',
+      '#ext-voice-bar .lv-target[data-tgt="bot"]{background:#ff9f1c;border-color:#ff9f1c;color:#000432;}',
+      '#ext-voice-bar .lv-target[data-tgt="ext"]:hover,#ext-voice-bar .lv-target[data-tgt="bot"]:hover{filter:brightness(1.1);}',
       /* the model picker is an invisible native select laid over the brain icon */
       '#ext-voice-bar select.lh-model{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;',
       'border-radius:50%;opacity:0;cursor:pointer;font-size:16px;}',
@@ -276,7 +284,14 @@
     });
     hudModelWrap.appendChild(hudModelSel);
 
-    hudTargetBtn = iconButton(ICON_TARGET, 'Switch prompt target (Bot /dev or EXT OS)', 'lv-live-only');
+    hudTargetBtn = iconButton(ICON_TARGET, 'Switch prompt target (Bot /dev or EXT OS)', 'lv-live-only lv-target');
+    hudTargetBtn.textContent = '';
+    hudTargetIcon = document.createElement('span');
+    hudTargetIcon.textContent = ICON_TARGET;
+    hudTargetLbl = document.createElement('span');
+    hudTargetLbl.className = 'lv-tgt-lbl';
+    hudTargetBtn.appendChild(hudTargetIcon);
+    hudTargetBtn.appendChild(hudTargetLbl);
     hudTargetBtn.addEventListener('click', function () {
       if (hooks && hooks.toggleTarget) {
         var prev = activeTarget;
@@ -369,6 +384,9 @@
     if (!hud) return;
     hud.setAttribute('data-st', state);
     var lbl = hooks && hooks.getTargetLabel ? hooks.getTargetLabel(activeTarget) : 'EXT OS';
+    var short = /ext/i.test(lbl) ? 'EXT' : (/bot|dev/i.test(lbl) ? 'BOT' : String(lbl || '?').slice(0, 4).toUpperCase());
+    hudTargetBtn.setAttribute('data-tgt', /ext/i.test(lbl) ? 'ext' : 'bot');
+    if (hudTargetLbl) hudTargetLbl.textContent = short;
     hudTargetBtn.title = 'Prompt target: ' + lbl + ' (tap to switch)';
     hudTargetBtn.setAttribute('aria-label', hudTargetBtn.title);
     hudMuteBtn.classList.toggle('lh-muted', muted);
