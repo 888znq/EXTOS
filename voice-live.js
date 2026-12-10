@@ -93,13 +93,10 @@
   var activeSources = [];
 
   var hud = null;
-  var hudDot = null;
-  var hudStatus = null;
   var hudModelWrap = null;
   var hudModelSel = null;
   var hudTargetBtn = null;
   var hudMuteBtn = null;
-  var hudPromptEl = null;
   var micSlot = null;
   var discoveredList = [];
 
@@ -188,11 +185,10 @@
     var css = [
       /* the bar is a normal flex child of #frame, so the panes above it are shortened
          and nothing is covered. It is always on screen, edge to edge. */
-      '#ext-voice-bar{flex:0 0 auto;position:relative;z-index:60;display:flex;align-items:center;gap:8px;',
+      '#ext-voice-bar{flex:0 0 auto;position:relative;z-index:60;display:flex;align-items:center;justify-content:center;',
       'width:100%;height:44px;min-height:44px;margin:0;padding:0 8px;box-sizing:border-box;overflow:hidden;',
-      'background:var(--app-bg,#000432);color:#d8dee6;border:0;border-top:1px solid rgba(255,255,255,0.35);',
-      'font:12px system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-user-select:none;user-select:none;',
-      '-webkit-tap-highlight-color:transparent;}',
+      'background:var(--app-bg,#000432);border:0;border-top:1px solid rgba(255,255,255,0.35);',
+      '-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;}',
       /* while idle the whole bar is the mic trigger */
       '#ext-voice-bar[data-st="idle"]{cursor:pointer;}',
       '#ext-voice-bar[data-st="idle"]:hover{background-image:linear-gradient(rgba(255,255,255,0.06),rgba(255,255,255,0.06));}',
@@ -200,9 +196,12 @@
       /* fallback if #frame is missing: dock to the bottom edge of the window */
       '#ext-voice-bar.lv-fixed{position:fixed;left:0;right:0;bottom:0;z-index:2147483550;',
       'padding-bottom:env(safe-area-inset-bottom,0px);height:calc(44px + env(safe-area-inset-bottom,0px));}',
-      /* left and right columns share the leftover width equally, so the icon row stays centred */
-      '#ext-voice-bar .lv-left{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:8px;}',
-      '#ext-voice-bar .lv-mic-slot{flex:1 1 0;min-width:0;display:flex;align-items:center;justify-content:flex-end;}',
+      /* one centred row: the mic alone while idle, the mic in the middle of the icons while live */
+      '#ext-voice-bar .lv-row{display:flex;align-items:center;justify-content:center;gap:8px;max-width:100%;',
+      'overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none;}',
+      '#ext-voice-bar .lv-row::-webkit-scrollbar{display:none;}',
+      '#ext-voice-bar[data-st="idle"] .lv-live-only{display:none;}',
+      '#ext-voice-bar .lv-mic-slot{flex:0 0 auto;display:flex;align-items:center;}',
       '#ext-voice-bar .lv-mic{position:static!important;transform:none!important;display:inline-flex!important;',
       'align-items:center;justify-content:center;flex:0 0 auto;width:34px!important;height:34px!important;',
       'min-width:34px!important;margin:0!important;padding:0!important;border:1px solid rgba(255,255,255,0.6)!important;',
@@ -214,17 +213,6 @@
       '#ext-voice-bar .lv-mic.dv-wait{background:#ffd400!important;border-color:#ffd400!important;color:#000432!important;}',
       '#ext-voice-bar .lv-mic.dv-speak{background:#00ff85!important;border-color:#00ff85!important;color:#000432!important;animation:lvPulse 0.6s ease-in-out infinite alternate;}',
       '@keyframes lvPulse{from{opacity:1}to{opacity:0.65}}',
-      '#ext-voice-bar .lh-dot{width:10px;height:10px;border-radius:50%;flex:0 0 10px;background:#6b7280;}',
-      '#ext-voice-bar[data-st="connecting"] .lh-dot{background:#ffd400;}',
-      '#ext-voice-bar[data-st="live"] .lh-dot{background:#ff2d55;box-shadow:0 0 8px #ff2d55;}',
-      '#ext-voice-bar[data-st="speaking"] .lh-dot{background:#00ff85;box-shadow:0 0 8px #00ff85;}',
-      '#ext-voice-bar .lh-st{flex:0 1 auto;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
-      '#ext-voice-bar .lh-prompt{flex:1 1 0;min-width:0;display:none;padding:5px 10px;border-radius:999px;background:rgba(255,255,255,0.10);',
-      'font:11px ui-monospace,Menlo,Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
-      '#ext-voice-bar .lv-ctl{flex:0 1 auto;min-width:0;display:flex;align-items:center;justify-content:center;gap:8px;',
-      'overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none;}',
-      '#ext-voice-bar .lv-ctl::-webkit-scrollbar{display:none;}',
-      '#ext-voice-bar[data-st="idle"] .lv-live-only{display:none;}',
       '#ext-voice-bar .lv-ico{position:relative;flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;',
       'width:32px;height:32px;margin:0;padding:0;box-sizing:border-box;border-radius:50%;border:1px solid rgba(255,255,255,0.6);',
       'background:transparent;color:#ffffff;font-size:15px;line-height:1;cursor:pointer;}',
@@ -235,8 +223,7 @@
       /* the model picker is an invisible native select laid over the brain icon */
       '#ext-voice-bar select.lh-model{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;',
       'border-radius:50%;opacity:0;cursor:pointer;font-size:16px;}',
-      '#ext-voice-bar select.lh-model option{background:#000432;color:#ffffff;}',
-      '@media (max-width:700px){#ext-voice-bar .lh-prompt{display:none!important;}}'
+      '#ext-voice-bar select.lh-model option{background:#000432;color:#ffffff;}'
     ].join('');
     var st = document.getElementById('ext-live-hud-style');
     if (!st) {
@@ -267,25 +254,8 @@
       }));
     });
 
-    var left = document.createElement('div');
-    left.className = 'lv-left';
-
-    hudDot = document.createElement('span');
-    hudDot.className = 'lh-dot';
-
-    hudStatus = document.createElement('span');
-    hudStatus.className = 'lh-st';
-    hudStatus.textContent = 'Gemini Live';
-
-    hudPromptEl = document.createElement('div');
-    hudPromptEl.className = 'lh-prompt';
-
-    left.appendChild(hudDot);
-    left.appendChild(hudStatus);
-    left.appendChild(hudPromptEl);
-
     hudModelWrap = document.createElement('span');
-    hudModelWrap.className = 'lv-ico';
+    hudModelWrap.className = 'lv-ico lv-live-only';
     hudModelWrap.textContent = ICON_MODEL;
     hudModelWrap.title = 'Switch Gemini Live model';
 
@@ -306,7 +276,7 @@
     });
     hudModelWrap.appendChild(hudModelSel);
 
-    hudTargetBtn = iconButton(ICON_TARGET, 'Switch prompt target (Bot /dev or EXT OS)');
+    hudTargetBtn = iconButton(ICON_TARGET, 'Switch prompt target (Bot /dev or EXT OS)', 'lv-live-only');
     hudTargetBtn.addEventListener('click', function () {
       if (hooks && hooks.toggleTarget) {
         var prev = activeTarget;
@@ -320,29 +290,26 @@
       }
     });
 
-    hudMuteBtn = iconButton(ICON_UNMUTED, 'Mute microphone');
+    hudMuteBtn = iconButton(ICON_UNMUTED, 'Mute microphone', 'lv-live-only');
     hudMuteBtn.addEventListener('click', function () { muted = !muted; paintHud(); });
 
-    var payBtn = iconButton(ICON_PAYLOAD, 'Click Payload to start the patching loop');
+    var payBtn = iconButton(ICON_PAYLOAD, 'Click Payload to start the patching loop', 'lv-live-only');
     payBtn.addEventListener('click', function () {
       if (hooks && hooks.triggerPayload) hooks.triggerPayload(activeTarget, '');
     });
 
-    var endBtn = iconButton(ICON_END, 'End Gemini Live', 'lh-end');
+    var endBtn = iconButton(ICON_END, 'End Gemini Live', 'lv-live-only lh-end');
     endBtn.addEventListener('click', function () { stop('Ended Gemini Live'); });
 
-    // controls that only make sense during a live session are hidden while idle
-    var ctl = document.createElement('div');
-    ctl.className = 'lv-ctl lv-live-only';
-    [hudModelWrap, hudTargetBtn, hudMuteBtn, payBtn, endBtn].forEach(function (el) { ctl.appendChild(el); });
-
-    // right column the mic button is moved into (see adoptMicButton)
+    // the mic button is moved into this slot (see adoptMicButton)
     micSlot = document.createElement('div');
     micSlot.className = 'lv-mic-slot';
 
-    hud.appendChild(left);
-    hud.appendChild(ctl);
-    hud.appendChild(micSlot);
+    // live-only icons are hidden while idle, which leaves the mic alone in the centre
+    var row = document.createElement('div');
+    row.className = 'lv-row';
+    [hudModelWrap, hudTargetBtn, hudMuteBtn, micSlot, payBtn, endBtn].forEach(function (el) { row.appendChild(el); });
+    hud.appendChild(row);
 
     // Reserve real space: a normal child at the bottom of the app frame, so the
     // panes above it shrink instead of being covered.
@@ -360,7 +327,7 @@
     }, 0);
   }
 
-  // Move the mic button out of the top toolbar into the right side of the voice bar.
+  // Move the mic button out of the top toolbar into the centre of the voice bar.
   function adoptMicButton() {
     ensureHud();
     var b = hooks && hooks.button;
@@ -408,11 +375,6 @@
     hudMuteBtn.textContent = muted ? ICON_MUTED : ICON_UNMUTED;
     hudMuteBtn.title = muted ? 'Unmute microphone' : 'Mute microphone';
     hudMuteBtn.setAttribute('aria-label', hudMuteBtn.title);
-    var shortM = activeModel ? activeModel.replace(/^models\//, '') : 'Gemini Live';
-    if (state === 'idle') hudStatus.textContent = 'Gemini Live \u2014 tap anywhere to talk';
-    else if (state === 'connecting') hudStatus.textContent = 'Connecting Gemini Live...';
-    else if (state === 'speaking') hudStatus.textContent = shortM + ' speaking \u00B7 ' + lbl;
-    else if (state === 'live') hudStatus.textContent = (muted ? 'Muted' : 'Listening') + ' \u00B7 ' + lbl;
   }
 
   function setState(st) {
@@ -527,7 +489,6 @@
       ws = null;
     }
     cleanupAudio();
-    if (hudPromptEl) { hudPromptEl.textContent = ''; hudPromptEl.style.display = 'none'; }
     var prevTarget = activeTarget;
     setState('idle');
     if (prevTarget && hooks && hooks.sendPaneState) hooks.sendPaneState(prevTarget, 'idle');
@@ -569,7 +530,6 @@
         var txt = String(args.prompt || '').trim();
         if (txt) {
           if (hooks && hooks.writePrompt) hooks.writePrompt(activeTarget, txt);
-          if (hudPromptEl) { hudPromptEl.textContent = 'Prompt: ' + txt; hudPromptEl.style.display = 'block'; }
           log('VOICE-LIVE', 'set_prompt -> ' + txt);
           resObj = { ok: true, written: true, prompt: txt };
         } else {
@@ -577,7 +537,6 @@
         }
       } else if (fc.name === 'trigger_payload') {
         var optPrompt = String(args.prompt || '').trim();
-        if (optPrompt && hudPromptEl) { hudPromptEl.textContent = 'Prompt: ' + optPrompt; hudPromptEl.style.display = 'block'; }
         if (hooks && hooks.triggerPayload) hooks.triggerPayload(activeTarget, optPrompt);
         log('VOICE-LIVE', 'trigger_payload' + (optPrompt ? ' -> ' + optPrompt : ''));
         resObj = { ok: true, payloadClicked: true };
@@ -802,8 +761,6 @@
       for (var i = 0; i < candidates.length; i++) {
         if (manualClose) { cleanupAudio(); return; }
         var entry = candidates[i];
-        var shortName = entry.model.replace(/^models\//, '');
-        if (hudStatus) hudStatus.textContent = 'Connecting (' + shortName + ')...';
         try {
           connectedSock = await tryConnectModel(key, entry.model, entry.ver);
           activeModel = entry.model;
