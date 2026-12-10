@@ -336,6 +336,74 @@
     return detectRepoFromPanes() || registry['888znq/EXTOS'];
   }
 
+  function openRepoInPane(rec) {
+    if (!rec || !rec.url || rec.kind === 'extos') return false;
+    var aiRe = /^https:\/\/(?:gemini\.google\.com|chatgpt\.com|claude\.ai|aistudio\.google\.com|chat\.deepseek\.com|grok\.com)\b/i;
+    var ps = getPanesMap();
+    var vis = getVisiblePaneKeys();
+    var fk = getFocusPaneKey();
+
+    function isAiPane(k) {
+      if (window.__aiPaneKey && k === window.__aiPaneKey) return true;
+      var p = ps[k];
+      var src = (p && p.view) ? (p.view.getAttribute('src') || p.view.src || '') : '';
+      return aiRe.test(src);
+    }
+
+    // If a visible pane is already showing this repo, just focus it
+    for (var i = 0; i < vis.length; i++) {
+      var k0 = vis[i];
+      var p0 = ps[k0];
+      if (!p0 || !p0.view) continue;
+      var s0 = p0.view.getAttribute('src') || p0.view.src || '';
+      var hit0 = matchUrlToRepo(s0);
+      if (hit0 && hit0.id === rec.id) {
+        try { if (typeof setFocus === 'function') setFocus(k0); } catch (e) {}
+        return true;
+      }
+    }
+
+    // Pick focused non-AI pane, else first visible non-AI pane
+    var targetKey = (fk && vis.indexOf(fk) >= 0 && !isAiPane(fk)) ? fk : '';
+    if (!targetKey) {
+      for (var j = 0; j < vis.length; j++) {
+        if (ps[vis[j]] && ps[vis[j]].view && !isAiPane(vis[j])) {
+          targetKey = vis[j];
+          break;
+        }
+      }
+    }
+    if (!targetKey || !ps[targetKey] || !ps[targetKey].view) return false;
+
+    var targetPane = ps[targetKey];
+    var targetUrl = rec.kind === 'gh-pages' ? (rec.url.replace(/\/+$/, '') + '/') : rec.url;
+
+    // Prefer native loadSite() if this repo exists in state.sites so chrome + navUrl stay synced
+    var matchedSite = null;
+    try {
+      if (typeof state !== 'undefined' && state && Array.isArray(state.sites)) {
+        matchedSite = state.sites.find(function (s) {
+          var h = matchUrlToRepo(s && s.url);
+          return h && h.id === rec.id;
+        }) || null;
+      }
+    } catch (e) {}
+
+    try {
+      if (matchedSite && typeof loadSite === 'function') {
+        loadSite(targetPane, matchedSite);
+      } else {
+        targetPane.view.src = targetUrl;
+        var navIn = document.getElementById('navUrl');
+        if (navIn) navIn.value = targetUrl;
+      }
+      if (typeof setFocus === 'function') setFocus(targetKey);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function setSelectedId(id) {
     var next = String(id || '__auto__').trim() || '__auto__';
     if (next !== '__auto__' && !registry[next]) {
@@ -346,6 +414,9 @@
     try { localStorage.setItem(LS_ACTIVE, selectedId); } catch (e) {}
     refreshAllTargetSelects();
     var resolved = resolveTarget(selectedId);
+    if (next !== '__auto__' && resolved && resolved.kind !== 'extos' && resolved.url) {
+      openRepoInPane(resolved);
+    }
     if (resolved && resolved.kind !== 'extos') {
       syncRepo(resolved.id, false).catch(function () {});
     }
