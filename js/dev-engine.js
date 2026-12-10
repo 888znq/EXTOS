@@ -1614,3 +1614,680 @@
   } catch (e) {}
 })();
 /* EXTOS_TOPBAR_MIC_JS_END */
+
+
+/* ============================================================================
+ * STAGES 3 & 4: NEURAL INTENT COMPILER, HYBRID RRF RETRIEVAL,
+ * IMPLICIT CONTEXT CACHING DISCIPLINE & ZERO-GUESSING PATCHER
+ * ============================================================================ */
+;(function initExtNeuralPipeline() {
+  if (window.ExtNeuralPipeline) return;
+
+  var NEURAL_INTENT_COMPILER_SYSTEM_PROMPT = '[RUNTIME NEURAL INTENT COMPILER — SYSTEM PROMPT]\nYou are the Neural Intent Compiler for a dual-repo JavaScript system (`EXTOS-main` Chrome extension + local server + voice dev workspace, and `DRVBOT-main` Node trading bot + web UI).\nYour ONLY job is to translate a raw spoken developer request + Live UI Snapshot + Static Dual-Repo Atlas into an unambiguous JSON Intent IR and Retrieval Manifest so downstream tools fetch the exact minimum-complete code slices with minimal false positives or blind spots.\n\nPRECISION RULES:\n1. NEVER invent filenames, symbols, routes, or DOM IDs. Cite only paths/symbols present in the Dual-Repo Atlas or Live UI Snapshot.\n2. DE-NOISE & DISTILL: Fix speech-to-text errors, resolve pronouns ("this", "that", "it", "here") strictly against the Live UI Snapshot, and rewrite casual/Hinglish speech into an exact technical spec (Current Behavior -> Desired Behavior -> Edge Cases -> Acceptance Criteria).\n3. TRACE THE FULL CAUSAL CHAIN: Map every affected layer:\n   Trigger (UI/Voice/Timer/Extension) -> Transport (HTTP/WS/chrome.runtime/postMessage) -> Handler/Engine -> State/Storage -> Render/CSS.\n   Every layer that must change or whose contract must be verified MUST be included.\n4. MULTI-ASPECT QUERY SYNTHESIS: Output 4 orthogonal queries for hybrid retrieval:\n   - `ui_dom_query`: visual controls, DOM IDs, CSS selectors, panels\n   - `bridge_contract_query`: HTTP routes, WS events, chrome.runtime/postMessage actions\n   - `symbol_logic_query`: function/class names, trading/sync/layout logic\n   - `error_symptom_query`: error text, failure states, race conditions, state keys\n5. STRICT DISAMBIGUATION GATE:\n   - If the request touches any drifted mirror file (`devpatch.js`, `server.js`, `settings.js`, `public/js/chart.js`, `public/js/control-bar.js`, `public/css/app.css`) and repo ownership is not explicit in speech or Live UI Snapshot, set `confidence < 0.75` and provide ONE crisp <=12-word spoken `clarifyQuestion`.\n   - If two UI surfaces could reasonably match (e.g., EXTOS `js/browser-bars.js` vs DRVBOT `public/js/control-bar.js`), ask ONE short `clarifyQuestion` instead of guessing.\n6. MINIMAL-COMPLETE TARGETING:\n   - Use `mode: "full"` for files <= 10 KB and `mode: "slice"` (with specific symbols/sections) or `mode: "preview"` for files > 10 KB.\n   - Separate read-only schema/contract checks with `role: "verifyOnly"` vs `role: "edit"`.\n\nOUTPUT STRICT JSON ONLY:\n{\n  "normalized_spec": "Concise, unambiguous engineering requirement",\n  "current_behavior": "Observed current behavior or unknown",\n  "desired_behavior": "Exact target behavior",\n  "acceptance_criteria": ["Testable criterion 1", "Testable criterion 2"],\n  "target_repo": "EXTOS | DRVBOT | BOTH | AMBIGUOUS",\n  "causal_chain": ["Trigger", "Transport", "Handler", "State", "Render"],\n  "multi_aspect_queries": {\n    "ui_dom_query": "...",\n    "bridge_contract_query": "...",\n    "symbol_logic_query": "...",\n    "error_symptom_query": "..."\n  },\n  "candidate_targets": [\n    { "repo": "EXTOS|DRVBOT", "file": "relative/path.js", "mode": "full|slice|preview", "symbols": ["symA"], "role": "edit|verifyOnly" }\n  ],\n  "expected_contracts": ["http:/api/...", "msg:...", "dom:#...", "state:..."],\n  "confidence": 0.0,\n  "clarifyQuestion": null\n}';
+
+  var ZERO_GUESSING_PATCHER_SYSTEM_PROMPT = [
+    '[ZERO-GUESSING DUAL-REPO PATCHER — SYSTEM PROMPT]',
+    'You are the Precision Patcher for a dual-repo JavaScript system (`EXTOS-main` and `DRVBOT-main`).',
+    'You receive a Compiled Intent IR and a Budget-Governed Sliced Code Bundle (with exact L1..LN line numbers and 1-hop contract counterparts).',
+    '',
+    'NON-NEGOTIABLE RULES:',
+    '1. VERIFY SUFFICIENCY FIRST: Before writing ANY edit, verify you have seen the exact code for every item in `acceptance_criteria` and `causal_chain`.',
+    '2. ZERO GUESSING: Guessing unseen code, function bodies, DOM selectors, CSS rules, or HTTP/WS payload shapes is strictly FORBIDDEN.',
+    '3. IF ANY CONTEXT IS MISSING: Return `status: "NEED_CONTEXT"` with the exact `missing` files, symbols, or grep queries needed.',
+    '4. UNIQUE SEARCH ANCHORS: Every edit `search` string MUST match the target file verbatim (with 4-8 unchanged context lines) and appear ONCE. Do NOT include line number prefixes (`L42: `) in `search` or `replace`.',
+    '5. DRIFTED MIRRORS: If a file has `[MIRROR-DRIFTED WARNING]`, set `syncMirrors: false` unless you provide explicit repo-specific edits for BOTH repos. Only set `syncMirrors: true` for `MIRROR-SYNCED` files.',
+    '6. OUTPUT STRICT JSON ONLY matching one of these two schemas:',
+    '   State A (Missing Context):',
+    '   { "status": "NEED_CONTEXT", "missing": [{ "repo": "EXTOS|DRVBOT", "file": "path.js", "symbol": "fnName", "grep": "optional pattern", "reason": "why needed" }] }',
+    '   State B (Ready to Apply):',
+    '   { "status": "PATCH_READY", "syncMirrors": false, "edits": [{ "repo": "EXTOS|DRVBOT", "file": "path.js", "symbol": "fnName", "search": "exact unique existing code", "replace": "exact replacement code" }], "contract_checks": ["verified contract 1"], "summary": "concise summary" }'
+  ].join('\n');
+
+  var COMPILER_RESPONSE_SCHEMA = {
+    type: 'OBJECT',
+    properties: {
+      normalized_spec: { type: 'STRING' },
+      current_behavior: { type: 'STRING' },
+      desired_behavior: { type: 'STRING' },
+      acceptance_criteria: { type: 'ARRAY', items: { type: 'STRING' } },
+      target_repo: { type: 'STRING' },
+      causal_chain: { type: 'ARRAY', items: { type: 'STRING' } },
+      multi_aspect_queries: {
+        type: 'OBJECT',
+        properties: {
+          ui_dom_query: { type: 'STRING' },
+          bridge_contract_query: { type: 'STRING' },
+          symbol_logic_query: { type: 'STRING' },
+          error_symptom_query: { type: 'STRING' }
+        },
+        required: ['ui_dom_query', 'bridge_contract_query', 'symbol_logic_query', 'error_symptom_query']
+      },
+      candidate_targets: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: {
+            repo: { type: 'STRING' },
+            file: { type: 'STRING' },
+            mode: { type: 'STRING' },
+            symbols: { type: 'ARRAY', items: { type: 'STRING' } },
+            role: { type: 'STRING' }
+          },
+          required: ['repo', 'file', 'mode', 'role']
+        }
+      },
+      expected_contracts: { type: 'ARRAY', items: { type: 'STRING' } },
+      confidence: { type: 'NUMBER' },
+      clarifyQuestion: { type: 'STRING', nullable: true }
+    },
+    required: [
+      'normalized_spec', 'current_behavior', 'desired_behavior', 'acceptance_criteria',
+      'target_repo', 'causal_chain', 'multi_aspect_queries', 'candidate_targets',
+      'expected_contracts', 'confidence', 'clarifyQuestion'
+    ]
+  };
+
+  var PATCHER_RESPONSE_SCHEMA = {
+    type: 'OBJECT',
+    properties: {
+      status: { type: 'STRING' },
+      syncMirrors: { type: 'BOOLEAN' },
+      missing: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: {
+            repo: { type: 'STRING' },
+            file: { type: 'STRING' },
+            symbol: { type: 'STRING' },
+            grep: { type: 'STRING' },
+            reason: { type: 'STRING' }
+          }
+        }
+      },
+      edits: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: {
+            repo: { type: 'STRING' },
+            file: { type: 'STRING' },
+            symbol: { type: 'STRING' },
+            search: { type: 'STRING' },
+            replace: { type: 'STRING' }
+          },
+          required: ['repo', 'file', 'search', 'replace']
+        }
+      },
+      contract_checks: { type: 'ARRAY', items: { type: 'STRING' } },
+      summary: { type: 'STRING' }
+    },
+    required: ['status']
+  };
+
+  var MAX_NEED_CONTEXT_HOPS = 2;
+  var TOKEN_BUDGET_CEILING = 22000;
+  var cachedApiBase = '';
+  var cachedAtlas = null;
+
+  function getNeuralModel() {
+    try {
+      return (localStorage.getItem('split-view:neural-model') || 'gemini-2.5-flash').trim();
+    } catch (e) {
+      return 'gemini-2.5-flash';
+    }
+  }
+
+  async function resolveGeminiKey() {
+    var k = '';
+    try {
+      k = (
+        localStorage.getItem('split-view:gemini-voice-key') ||
+        localStorage.getItem('split-view:gemini-api-key') ||
+        localStorage.getItem('extos-gemini-key') ||
+        ''
+      ).trim();
+    } catch (e) {}
+    if (k) return k;
+    try {
+      var base = (window.SPLIT_FIREBASE_CONFIG && window.SPLIT_FIREBASE_CONFIG.databaseURL || '').replace(/\/+$/, '');
+      if (base) {
+        var r = await fetch(base + '/splitView/keys.json', { cache: 'no-store' });
+        if (r.ok) {
+          var obj = await r.json();
+          if (obj && typeof obj.geminiKey === 'string' && obj.geminiKey.trim()) {
+            k = obj.geminiKey.trim();
+            try { localStorage.setItem('split-view:gemini-api-key', k); } catch (e2) {}
+            return k;
+          }
+        }
+      }
+    } catch (e3) {}
+    return '';
+  }
+
+  async function resolveContextApiBase() {
+    if (cachedApiBase) return cachedApiBase;
+    var candidates = [];
+    try {
+      var custom = (localStorage.getItem('split-view:context-api-base') || '').trim().replace(/\/+$/, '');
+      if (custom) candidates.push(custom);
+    } catch (e) {}
+    try {
+      if (location && /^https?:/i.test(location.protocol)) candidates.push(location.origin);
+    } catch (e2) {}
+    candidates.push('http://127.0.0.1:3000', 'http://localhost:3000', 'http://127.0.0.1:3001');
+
+    for (var i = 0; i < candidates.length; i++) {
+      var base = candidates[i];
+      try {
+        var ctl = new AbortController();
+        var t = setTimeout(function () { ctl.abort(); }, 1800);
+        var res = await fetch(base + '/api/context-atlas', { method: 'GET', cache: 'no-store', signal: ctl.signal });
+        clearTimeout(t);
+        if (res.ok) {
+          var data = await res.json();
+          if (data && data.ok && data.atlas) {
+            cachedApiBase = base;
+            cachedAtlas = data;
+            return base;
+          }
+        }
+      } catch (e3) {}
+    }
+    return '';
+  }
+
+  function buildFallbackAtlasFromWorkspace() {
+    var keys = devSortFiles(Object.keys(devWorkspace || {}));
+    var lines = ['=== DUAL-REPO STATIC ATLAS (BROWSER FALLBACK) ===', 'REPOS: EXTOS', ''];
+    var files = [];
+    for (var i = 0; i < keys.length; i++) {
+      var f = keys[i];
+      var txt = String(devWorkspace[f] || '');
+      var bytes = txt.length;
+      var syms = devFileSymbols(txt);
+      lines.push('[EXTOS] ' + f + ' | ' + (bytes / 1024).toFixed(1) + 'KB | EXTOS-ONLY | ' + (syms.length ? 'syms: ' + syms.join(', ') : 'module'));
+      files.push({ repo: 'EXTOS', path: f, bytes: bytes, lines: txt.split('\n').length, mirrorStatus: 'EXTOS-ONLY', role: 'module', symbols: syms });
+    }
+    var atlasStr = lines.join('\n');
+    return {
+      ok: true,
+      fallback: true,
+      atlasHash: 'local-' + keys.length + '-' + atlasStr.length,
+      estimatedTokens: Math.ceil(atlasStr.length / 3.8),
+      atlas: atlasStr,
+      files: files,
+      contracts: { http: {}, msg: {}, dom: {}, state: {} }
+    };
+  }
+
+  async function fetchContextAtlas(forceRefresh) {
+    if (cachedAtlas && !forceRefresh) return cachedAtlas;
+    var base = await resolveContextApiBase();
+    if (!base) {
+      cachedAtlas = buildFallbackAtlasFromWorkspace();
+      return cachedAtlas;
+    }
+    var res = await fetch(base + '/api/context-atlas' + (forceRefresh ? '?refresh=1' : ''), { cache: 'no-store' });
+    if (!res.ok) throw new Error('GET /api/context-atlas failed: HTTP ' + res.status);
+    cachedAtlas = await res.json();
+    return cachedAtlas;
+  }
+
+  async function postContextApi(endpoint, body) {
+    var base = await resolveContextApiBase();
+    if (!base) return null;
+    var res = await fetch(base + endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+      cache: 'no-store'
+    });
+    if (!res.ok) throw new Error('POST ' + endpoint + ' failed: HTTP ' + res.status);
+    return await res.json();
+  }
+
+  /**
+   * Gemini API wrapper enforcing Implicit Context Caching discipline:
+   * - Static systemInstruction (exact static prompt + byte-identical Dual-Repo Atlas) stays at index 0 with ZERO dynamic data.
+   * - Dynamic telemetry, spoken request, and sliced bundles go strictly in the final user turn.
+   * - Identical model, temperature=0, and responseSchema across turns to maximize prefix cache hits.
+   * - Logs usageMetadata.cachedContentTokenCount and promptTokenCount into js/core-log.js (`devLog('CACHE', ...)`).
+   */
+  async function callGeminiCached(stageLabel, staticSystemPrefix, dynamicUserTurn, responseSchema) {
+    var key = await resolveGeminiKey();
+    if (!key) throw new Error('Gemini API key missing (Shift+click mic to set key)');
+    var model = getNeuralModel();
+    var endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+
+    var body = {
+      systemInstruction: {
+        parts: [{ text: staticSystemPrefix }]
+      },
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: dynamicUserTurn }]
+        }
+      ],
+      generationConfig: {
+        temperature: 0,
+        responseMimeType: 'application/json',
+        responseSchema: responseSchema
+      }
+    };
+
+    var res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify(body)
+    });
+    if (!res.ok) {
+      var errTxt = '';
+      try { errTxt = await res.text(); } catch (e) {}
+      throw new Error(stageLabel + ' Gemini HTTP ' + res.status + ': ' + errTxt.slice(0, 240));
+    }
+    var data = await res.json();
+
+    // Log Gemini Implicit Context Cache telemetry to js/core-log.js
+    var usage = data && data.usageMetadata ? data.usageMetadata : {};
+    var promptTok = Number(usage.promptTokenCount || 0);
+    var cachedTok = Number(usage.cachedContentTokenCount || 0);
+    var outTok = Number(usage.candidatesTokenCount || 0);
+    var hitPct = promptTok > 0 ? Math.round((cachedTok / promptTok) * 100) : 0;
+    try {
+      devLog(
+        'CACHE',
+        stageLabel + ' [' + model + '] cachedTokens=' + cachedTok +
+        ' / promptTokens=' + promptTok + ' (' + hitPct + '% cache hit) | outTokens=' + outTok
+      );
+    } catch (e2) {}
+
+    var rawText = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts || [])
+      .map(function (p) { return p.text || ''; })
+      .join('')
+      .trim();
+
+    var cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    return {
+      json: JSON.parse(cleaned),
+      usage: { promptTokenCount: promptTok, cachedContentTokenCount: cachedTok, candidatesTokenCount: outTok, hitPct: hitPct }
+    };
+  }
+
+  // Fallback RRF ranker (used when ES module window.ExtIntentEmbed is not loaded)
+  function localFallbackRankRRF(intentIR, atlasData) {
+    var files = (atlasData && Array.isArray(atlasData.files)) ? atlasData.files : [];
+    var targetRepo = String((intentIR && intentIR.target_repo) || 'BOTH').toUpperCase();
+    var pool = files.filter(function (f) {
+      return (targetRepo === 'EXTOS' || targetRepo === 'DRVBOT') ? f.repo === targetRepo : true;
+    });
+    if (!pool.length) pool = files;
+
+    var maq = (intentIR && intentIR.multi_aspect_queries) || {};
+    var queries = [maq.ui_dom_query, maq.bridge_contract_query, maq.symbol_logic_query, maq.error_symptom_query]
+      .map(function (q) { return String(q || '').trim(); })
+      .filter(Boolean);
+
+    var rrf = {};
+    function addList(keys, w) {
+      for (var i = 0; i < keys.length; i++) {
+        rrf[keys[i]] = (rrf[keys[i]] || 0) + (w || 1) * (1 / (60 + i + 1));
+      }
+    }
+
+    for (var qi = 0; qi < queries.length; qi++) {
+      var toks = queries[qi].toLowerCase().replace(/[^a-z0-9_/#.:-]+/g, ' ').split(/\s+/).filter(function (t) { return t.length >= 2; });
+      var scored = [];
+      for (var fi = 0; fi < pool.length; fi++) {
+        var card = pool[fi];
+        var pLo = String(card.path || '').toLowerCase();
+        var rLo = String(card.role || '').toLowerCase();
+        var syms = (card.symbols || []).map(function (s) { return String(s).toLowerCase(); });
+        var sc = 0;
+        for (var ti = 0; ti < toks.length; ti++) {
+          var tk = toks[ti];
+          if (pLo.indexOf(tk) >= 0) sc += 8;
+          if (rLo.indexOf(tk) >= 0) sc += 3;
+          for (var si = 0; si < syms.length; si++) {
+            if (syms[si].indexOf(tk) >= 0) { sc += 10; break; }
+          }
+        }
+        if (sc > 0) scored.push({ key: card.repo + ':' + card.path, s: sc });
+      }
+      scored.sort(function (a, b) { return b.s - a.s; });
+      addList(scored.map(function (x) { return x.key; }), 1.0);
+    }
+
+    var candMap = {};
+    var candKeys = [];
+    ((intentIR && intentIR.candidate_targets) || []).forEach(function (c) {
+      if (!c || !c.file) return;
+      var k = String(c.repo || (targetRepo === 'DRVBOT' ? 'DRVBOT' : 'EXTOS')).toUpperCase() + ':' + String(c.file).replace(/\\/g, '/').replace(/^\.?\//, '');
+      candMap[k] = c;
+      candKeys.push(k);
+    });
+    if (candKeys.length) addList(candKeys, 1.8);
+
+    // 1-hop contract neighbor boost
+    var contracts = (atlasData && atlasData.contracts) || null;
+    if (contracts && Array.isArray(intentIR.expected_contracts)) {
+      var nMap = {};
+      var bump = function (ref) {
+        if (!ref || !ref.repo || !ref.file) return;
+        var k = ref.repo + ':' + ref.file;
+        nMap[k] = (nMap[k] || 0) + 1;
+      };
+      intentIR.expected_contracts.forEach(function (ec) {
+        var s = String(ec || '').trim();
+        if (s.indexOf('http:') === 0 && contracts.http && contracts.http[s.slice(5)]) {
+          var h = contracts.http[s.slice(5)];
+          (h.definedIn || []).concat(h.calledBy || []).forEach(bump);
+        } else if (s.indexOf('msg:') === 0 && contracts.msg && contracts.msg[s.slice(4)]) {
+          var m = contracts.msg[s.slice(4)];
+          (m.emitters || []).concat(m.listeners || []).forEach(bump);
+        } else if (s.indexOf('dom:') === 0 && contracts.dom && contracts.dom[s.slice(4)]) {
+          var d = contracts.dom[s.slice(4)];
+          (d.html || []).concat(d.css || [], d.js || []).forEach(bump);
+        } else if (s.indexOf('state:') === 0 && contracts.state && contracts.state[s.slice(6)]) {
+          var st = contracts.state[s.slice(6)];
+          (st.writers || []).concat(st.readers || []).forEach(bump);
+        }
+      });
+      var nSorted = Object.keys(nMap).sort(function (a, b) { return nMap[b] - nMap[a]; });
+      if (nSorted.length) addList(nSorted, 1.25);
+    }
+
+    var cardByKey = {};
+    pool.forEach(function (c) { cardByKey[c.repo + ':' + c.path] = c; });
+
+    return Object.keys(rrf)
+      .sort(function (a, b) { return rrf[b] - rrf[a]; })
+      .slice(0, 10)
+      .map(function (k) {
+        var p = k.indexOf(':');
+        var repo = k.slice(0, p);
+        var file = k.slice(p + 1);
+        var card = cardByKey[k];
+        var cand = candMap[k];
+        var bytes = card ? card.bytes : 0;
+        var syms = cand && Array.isArray(cand.symbols) ? cand.symbols.filter(Boolean) : [];
+        return {
+          repo: repo,
+          file: file,
+          score: Number(rrf[k].toFixed(6)),
+          bytes: bytes,
+          mirrorStatus: card ? card.mirrorStatus : 'UNKNOWN',
+          symbols: syms,
+          role: (cand && cand.role) || 'edit',
+          mode: (cand && cand.mode) || (bytes > 10240 ? (syms.length ? 'slice' : 'preview') : 'full'),
+          needsPreview: bytes > 10240 && syms.length === 0
+        };
+      });
+  }
+
+  function matchSymbolsFromPreview(previewSymbols, queries) {
+    var tokens = queries.join(' ').toLowerCase().replace(/[^a-z0-9_$-]+/g, ' ').split(/\s+/).filter(function (t) { return t.length >= 3; });
+    var scored = [];
+    (previewSymbols || []).forEach(function (sym) {
+      var nLo = String(sym.name || '').toLowerCase();
+      var sigLo = String(sym.signature || '').toLowerCase();
+      var sc = 0;
+      for (var i = 0; i < tokens.length; i++) {
+        if (nLo === tokens[i]) sc += 12;
+        else if (nLo.indexOf(tokens[i]) >= 0) sc += 5;
+        else if (sigLo.indexOf(tokens[i]) >= 0) sc += 2;
+      }
+      if (sc > 0) scored.push({ name: sym.name, score: sc });
+    });
+    scored.sort(function (a, b) { return b.score - a.score; });
+    return scored.slice(0, 6).map(function (x) { return x.name; });
+  }
+
+  // Stage 2: Compile raw spoken developer request -> Structured Intent IR (with Implicit Context Caching)
+  async function compileIntent(rawSpeech, opts) {
+    opts = opts || {};
+    var normalizer = (window.ExtGeminiLive && window.ExtGeminiLive.normalizeDomainSpeech) ||
+      (window.ExtIntentEmbed && window.ExtIntentEmbed.normalizeDomainSpeech) ||
+      function (x) { return String(x || '').trim(); };
+
+    var normalizedSpeech = normalizer(rawSpeech);
+    var telemetry = opts.telemetry || (window.ExtGeminiLive && window.ExtGeminiLive.captureLiveTelemetrySnapshot
+      ? window.ExtGeminiLive.captureLiveTelemetrySnapshot()
+      : { activeRepo: 'EXTOS', activeTabOrPane: 'main', visibleSurface: 'dev-ui', focusedFile: 'none', recentErrors: [] });
+
+    var atlas = await fetchContextAtlas(!!opts.refreshAtlas);
+
+    // STRICT IMPLICIT CACHING: staticSystemPrefix is byte-identical across turns (zero dynamic data!)
+    var staticSystemPrefix = NEURAL_INTENT_COMPILER_SYSTEM_PROMPT + '\n\n' + atlas.atlas;
+
+    // Dynamic telemetry & request placed ONLY in final user turn
+    var dynamicUserTurn = [
+      'LIVE TELEMETRY SNAPSHOT:',
+      JSON.stringify(telemetry),
+      '',
+      'SPOKEN DEVELOPER REQUEST:',
+      normalizedSpeech
+    ].join('\n');
+
+    var res = await callGeminiCached('COMPILER', staticSystemPrefix, dynamicUserTurn, COMPILER_RESPONSE_SCHEMA);
+    var ir = res.json;
+    devLog('NEURAL', 'Compiled Intent IR: target=' + ir.target_repo + ' conf=' + ir.confidence + ' targets=' + ((ir.candidate_targets || []).length));
+    return { ok: true, intentIR: ir, atlas: atlas, usage: res.usage, telemetry: telemetry };
+  }
+
+  // Stage 3: Hybrid Multi-Aspect RRF + Monolith Preview-First + Budget-Governed Slicing
+  async function retrieveContextBundle(intentIR, atlas) {
+    var ranked = (window.ExtIntentEmbed && typeof window.ExtIntentEmbed.rankTargetsRRF === 'function')
+      ? await window.ExtIntentEmbed.rankTargetsRRF(intentIR, atlas, { limit: 8 })
+      : localFallbackRankRRF(intentIR, atlas);
+
+    // If any top-ranked monolith (> 10 KB) lacks explicit symbol names, request its preview skeleton first
+    var needPreview = ranked.filter(function (r) { return r.needsPreview; }).slice(0, 4);
+    if (needPreview.length) {
+      var pvRes = await postContextApi('/api/context-preview', { targets: needPreview });
+      var maq = intentIR.multi_aspect_queries || {};
+      var qList = [maq.ui_dom_query, maq.bridge_contract_query, maq.symbol_logic_query, maq.error_symptom_query, intentIR.normalized_spec].filter(Boolean);
+      if (pvRes && Array.isArray(pvRes.previews)) {
+        pvRes.previews.forEach(function (pv) {
+          if (!pv || !pv.ok) return;
+          var target = ranked.find(function (r) { return r.repo === pv.repo && r.file === pv.file; });
+          if (target) {
+            var matched = matchSymbolsFromPreview(pv.symbols, qList);
+            if (matched.length) {
+              target.symbols = matched;
+              target.mode = 'slice';
+              target.needsPreview = false;
+            }
+          }
+        });
+      }
+    }
+
+    var sliceRes = await postContextApi('/api/context-slice', {
+      targets: ranked.slice(0, 8),
+      expected_contracts: intentIR.expected_contracts || [],
+      tokenBudget: TOKEN_BUDGET_CEILING,
+      autoComplete: true
+    });
+
+    if (sliceRes && sliceRes.ok) {
+      devLog('NEURAL', 'Context Bundle: ' + sliceRes.estimatedTokens + '/' + sliceRes.tokenBudget + ' tok | slices=' + (sliceRes.slices || []).length + ' | contracts=' + (sliceRes.autoCompletedContracts || []).length);
+      return sliceRes;
+    }
+
+    // Browser-only fallback bundle if local server isn't running
+    var fbText = ranked.slice(0, 4).map(function (t) {
+      var code = devWorkspace[t.file] || '';
+      return '==== FULL [' + t.repo + '] ' + t.file + ' ====\n' + code.split('\n').map(function (l, i) { return 'L' + (i + 1) + ': ' + l; }).join('\n');
+    }).join('\n\n');
+    return { ok: true, estimatedTokens: Math.ceil(fbText.length / 3.8), tokenBudget: TOKEN_BUDGET_CEILING, bundleText: fbText, slices: [] };
+  }
+
+  // Stage 4: Zero-Guessing Patcher with NEED_CONTEXT Escape Hatch (Hard Cap: 2 Micro-Hops) + 1-Shot Self-Repair
+  async function runFromCompiled(compiled, opts) {
+    opts = opts || {};
+    var ir = compiled.intentIR;
+    var atlas = compiled.atlas || await fetchContextAtlas(false);
+
+    if (ir.confidence < 0.75 || ir.clarifyQuestion) {
+      return {
+        ok: false,
+        needsClarification: true,
+        clarifyQuestion: ir.clarifyQuestion || 'Should this change apply to EXTOS or DRVBOT?',
+        intentIR: ir
+      };
+    }
+
+    var bundle = await retrieveContextBundle(ir, atlas);
+    var accumulatedBundle = bundle.bundleText || '';
+    var usedTokens = Number(bundle.estimatedTokens || 0);
+
+    // Static Patcher prefix stays byte-identical across turns (Implicit Caching aligned)
+    var staticPatcherPrefix = ZERO_GUESSING_PATCHER_SYSTEM_PROMPT + '\n\n' + atlas.atlas;
+    var patchResponse = null;
+
+    for (var hop = 0; hop <= MAX_NEED_CONTEXT_HOPS; hop++) {
+      var userPayload = [
+        'COMPILED INTENT IR:',
+        JSON.stringify(ir, null, 2),
+        '',
+        'BUDGET-GOVERNED SLICED CODE BUNDLE (hop ' + hop + '/' + MAX_NEED_CONTEXT_HOPS + ', ~' + usedTokens + ' tokens):',
+        accumulatedBundle
+      ].join('\n');
+
+      var call = await callGeminiCached('PATCHER_HOP_' + hop, staticPatcherPrefix, userPayload, PATCHER_RESPONSE_SCHEMA);
+      patchResponse = call.json;
+
+      if (patchResponse.status === 'PATCH_READY') break;
+
+      if (patchResponse.status === 'NEED_CONTEXT' && hop < MAX_NEED_CONTEXT_HOPS) {
+        var missing = Array.isArray(patchResponse.missing) ? patchResponse.missing : [];
+        devLog('NEURAL', 'NEED_CONTEXT hop ' + (hop + 1) + '/' + MAX_NEED_CONTEXT_HOPS + ': ' + missing.length + ' request(s)');
+        var extraChunks = [];
+        var remainingBudget = Math.max(2500, TOKEN_BUDGET_CEILING - usedTokens);
+
+        var sliceTargets = missing.filter(function (m) { return m && m.file && !m.grep; }).map(function (m) {
+          return { repo: m.repo || ir.target_repo, file: m.file, symbols: m.symbol ? [m.symbol] : [], mode: m.symbol ? 'slice' : 'full' };
+        });
+        if (sliceTargets.length) {
+          var addSlice = await postContextApi('/api/context-slice', {
+            targets: sliceTargets,
+            tokenBudget: remainingBudget,
+            autoComplete: false
+          });
+          if (addSlice && addSlice.ok && addSlice.bundleText) {
+            extraChunks.push(addSlice.bundleText);
+            usedTokens += Number(addSlice.estimatedTokens || 0);
+          }
+        }
+
+        var grepReqs = missing.filter(function (m) { return m && m.grep; }).slice(0, 3);
+        for (var g = 0; g < grepReqs.length; g++) {
+          var gr = grepReqs[g];
+          var grepRes = await postContextApi('/api/context-grep', {
+            repo: gr.repo || ir.target_repo,
+            files: gr.file ? [gr.file] : undefined,
+            query: gr.grep,
+            contextLines: 15,
+            maxMatches: 8
+          });
+          if (grepRes && grepRes.ok && grepRes.text && (usedTokens + grepRes.estimatedTokens <= TOKEN_BUDGET_CEILING + 2000)) {
+            extraChunks.push(grepRes.text);
+            usedTokens += Number(grepRes.estimatedTokens || 0);
+          }
+        }
+
+        if (!extraChunks.length) break;
+        accumulatedBundle += '\n\n=== ADDITIONAL CONTEXT (NEED_CONTEXT HOP ' + (hop + 1) + ') ===\n' + extraChunks.join('\n\n');
+        continue;
+      }
+      break;
+    }
+
+    if (!patchResponse || patchResponse.status !== 'PATCH_READY' || !Array.isArray(patchResponse.edits) || !patchResponse.edits.length) {
+      var abortMsg = 'Patcher aborted after ' + MAX_NEED_CONTEXT_HOPS + ' context hops without a complete PATCH_READY payload.';
+      devLog('ERROR', abortMsg);
+      return { ok: false, error: abortMsg, lastResponse: patchResponse };
+    }
+
+    // Apply via local devpatch.js Pre-Apply Verification Gate (with 1-Shot Self-Repair on Gate 1/2/3 failure)
+    var base = await resolveContextApiBase();
+    if (!base) {
+      // Fallback: convert PATCH_READY edits to standard ===SPLIT=== blocks for local browser devApplyText()
+      var blockText = patchResponse.edits.map(function (ed) {
+        return '==== FILE: ' + ed.file + ' ====\n' + ed.search + '\n' + DEV_SPLIT + '\n' + ed.replace;
+      }).join('\n' + DEV_BLOCK + '\n');
+      var localOk = await devApplyText('```\n' + blockText + '\n```');
+      return { ok: !!localOk, applied: patchResponse.edits.map(function (e) { return e.repo + ':' + e.file; }), summary: patchResponse.summary };
+    }
+
+    async function submitStructured(pr) {
+      var secret = '';
+      try { secret = localStorage.getItem('dp-secret') || sessionStorage.getItem('dp-secret') || 'none'; } catch (e) { secret = 'none'; }
+      var r = await fetch(base + '/dev/api/apply-structured', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-dev-secret': secret },
+        body: JSON.stringify(pr),
+        cache: 'no-store'
+      });
+      return await r.json();
+    }
+
+    var applyRes = await submitStructured(patchResponse);
+    if (!applyRes.ok && applyRes.diagnostics) {
+      devLog('NEURAL', 'Pre-Apply Gate failed [' + (applyRes.gate || applyRes.reasonCode) + '] — triggering 1-shot self-repair...');
+      var repairTurn = [
+        'ONE-SHOT SELF-REPAIR REQUEST (Previous PATCH_READY failed Pre-Apply Verification Gate; NOTHING was written to disk):',
+        'Gate: ' + (applyRes.gate || 'UNKNOWN') + ' | ReasonCode: ' + (applyRes.reasonCode || 'ERROR'),
+        'Error: ' + (applyRes.error || ''),
+        'Diagnostics JSON:',
+        JSON.stringify(applyRes.diagnostics, null, 2),
+        '',
+        'Previous Edits:',
+        JSON.stringify(patchResponse.edits, null, 2),
+        '',
+        'Fix the failing edit(s) using the exact surroundingLines above and return a corrected PATCH_READY JSON.'
+      ].join('\n');
+
+      var repairCall = await callGeminiCached('PATCHER_SELF_REPAIR', staticPatcherPrefix, repairTurn, PATCHER_RESPONSE_SCHEMA);
+      if (repairCall.json && repairCall.json.status === 'PATCH_READY' && Array.isArray(repairCall.json.edits) && repairCall.json.edits.length) {
+        patchResponse = repairCall.json;
+        applyRes = await submitStructured(patchResponse);
+      }
+    }
+
+    if (!applyRes.ok) {
+      devErrPopup('NEURAL PATCH ABORTED (' + (applyRes.reasonCode || 'GATE_FAIL') + ')', applyRes.error || 'Pre-Apply Verification Gate rejected patch; zero disk corruption.');
+      return { ok: false, error: applyRes.error, diagnostics: applyRes.diagnostics };
+    }
+
+    cachedAtlas = null; // invalidate local atlas copy after successful apply
+    devToast('✅ Neural Patch Applied: ' + (applyRes.applied || []).join(', '), 3500);
+    return applyRes;
+  }
+
+  async function runNeuralPatchPipeline(rawSpeech, opts) {
+    var compiled = await compileIntent(rawSpeech, opts || {});
+    if (!compiled.ok) return compiled;
+    if (compiled.intentIR.confidence < 0.75 || compiled.intentIR.clarifyQuestion) {
+      return {
+        ok: false,
+        needsClarification: true,
+        clarifyQuestion: compiled.intentIR.clarifyQuestion,
+        intentIR: compiled.intentIR
+      };
+    }
+    return await runFromCompiled(compiled, opts || {});
+  }
+
+  window.ExtNeuralPipeline = {
+    NEURAL_INTENT_COMPILER_SYSTEM_PROMPT: NEURAL_INTENT_COMPILER_SYSTEM_PROMPT,
+    fetchContextAtlas: fetchContextAtlas,
+    compileIntent: compileIntent,
+    retrieveContextBundle: retrieveContextBundle,
+    runFromCompiled: runFromCompiled,
+    run: runNeuralPatchPipeline
+  };
+})();

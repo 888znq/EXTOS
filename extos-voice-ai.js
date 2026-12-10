@@ -7,8 +7,24 @@ import {
     importSemanticState,
     setAssistantContext,
     getEngineInfo,
-    isGeminiCoolingDown
+    isGeminiCoolingDown,
+    embedText,
+    rankTargetsRRF,
+    normalizeDomainSpeech
 } from './intent-embed.js';
+
+export const NEURAL_INTENT_COMPILER_SYSTEM_PROMPT = '[RUNTIME NEURAL INTENT COMPILER — SYSTEM PROMPT]\nYou are the Neural Intent Compiler for a dual-repo JavaScript system (`EXTOS-main` Chrome extension + local server + voice dev workspace, and `DRVBOT-main` Node trading bot + web UI).\nYour ONLY job is to translate a raw spoken developer request + Live UI Snapshot + Static Dual-Repo Atlas into an unambiguous JSON Intent IR and Retrieval Manifest so downstream tools fetch the exact minimum-complete code slices with minimal false positives or blind spots.\n\nPRECISION RULES:\n1. NEVER invent filenames, symbols, routes, or DOM IDs. Cite only paths/symbols present in the Dual-Repo Atlas or Live UI Snapshot.\n2. DE-NOISE & DISTILL: Fix speech-to-text errors, resolve pronouns ("this", "that", "it", "here") strictly against the Live UI Snapshot, and rewrite casual/Hinglish speech into an exact technical spec (Current Behavior -> Desired Behavior -> Edge Cases -> Acceptance Criteria).\n3. TRACE THE FULL CAUSAL CHAIN: Map every affected layer:\n   Trigger (UI/Voice/Timer/Extension) -> Transport (HTTP/WS/chrome.runtime/postMessage) -> Handler/Engine -> State/Storage -> Render/CSS.\n   Every layer that must change or whose contract must be verified MUST be included.\n4. MULTI-ASPECT QUERY SYNTHESIS: Output 4 orthogonal queries for hybrid retrieval:\n   - `ui_dom_query`: visual controls, DOM IDs, CSS selectors, panels\n   - `bridge_contract_query`: HTTP routes, WS events, chrome.runtime/postMessage actions\n   - `symbol_logic_query`: function/class names, trading/sync/layout logic\n   - `error_symptom_query`: error text, failure states, race conditions, state keys\n5. STRICT DISAMBIGUATION GATE:\n   - If the request touches any drifted mirror file (`devpatch.js`, `server.js`, `settings.js`, `public/js/chart.js`, `public/js/control-bar.js`, `public/css/app.css`) and repo ownership is not explicit in speech or Live UI Snapshot, set `confidence < 0.75` and provide ONE crisp <=12-word spoken `clarifyQuestion`.\n   - If two UI surfaces could reasonably match (e.g., EXTOS `js/browser-bars.js` vs DRVBOT `public/js/control-bar.js`), ask ONE short `clarifyQuestion` instead of guessing.\n6. MINIMAL-COMPLETE TARGETING:\n   - Use `mode: "full"` for files <= 10 KB and `mode: "slice"` (with specific symbols/sections) or `mode: "preview"` for files > 10 KB.\n   - Separate read-only schema/contract checks with `role: "verifyOnly"` vs `role: "edit"`.\n\nOUTPUT STRICT JSON ONLY:\n{\n  "normalized_spec": "Concise, unambiguous engineering requirement",\n  "current_behavior": "Observed current behavior or unknown",\n  "desired_behavior": "Exact target behavior",\n  "acceptance_criteria": ["Testable criterion 1", "Testable criterion 2"],\n  "target_repo": "EXTOS | DRVBOT | BOTH | AMBIGUOUS",\n  "causal_chain": ["Trigger", "Transport", "Handler", "State", "Render"],\n  "multi_aspect_queries": {\n    "ui_dom_query": "...",\n    "bridge_contract_query": "...",\n    "symbol_logic_query": "...",\n    "error_symptom_query": "..."\n  },\n  "candidate_targets": [\n    { "repo": "EXTOS|DRVBOT", "file": "relative/path.js", "mode": "full|slice|preview", "symbols": ["symA"], "role": "edit|verifyOnly" }\n  ],\n  "expected_contracts": ["http:/api/...", "msg:...", "dom:#...", "state:..."],\n  "confidence": 0.0,\n  "clarifyQuestion": null\n}';
+
+// Expose intent-embed RRF & embedding helpers onto window for classic scripts (dev-engine.js / voice-live.js)
+if (typeof window !== 'undefined') {
+    window.ExtIntentEmbed = Object.assign(window.ExtIntentEmbed || {}, {
+        initIntentModel,
+        embedText,
+        rankTargetsRRF,
+        normalizeDomainSpeech,
+        getEngineInfo
+    });
+}
 import { seedSemanticNavigation } from './nav-seed.js';
 
 let GEMINI_API_KEY = '';
@@ -440,12 +456,37 @@ function voiceSpeak(text) {
     window.speechSynthesis.speak(u);
 }
 
+function captureLiveTelemetrySnapshot() {
+    if (window.ExtGeminiLive && typeof window.ExtGeminiLive.captureLiveTelemetrySnapshot === 'function') {
+        return window.ExtGeminiLive.captureLiveTelemetrySnapshot();
+    }
+    let recentErrors = [];
+    try {
+        const raw = localStorage.getItem('split-view:log:v1');
+        if (raw) {
+            const arr = JSON.parse(raw);
+            if (Array.isArray(arr)) {
+                recentErrors = arr.filter(en => en && (en.k === 'ERROR' || en.k === 'NET-ERR')).slice(-2)
+                    .map(en => `${en.k}: ${String(en.m || '').slice(0, 120)}`);
+            }
+        }
+    } catch (e) {}
+    return {
+        activeRepo: (window.BotRepo && typeof window.BotRepo.isActive === 'function' && window.BotRepo.isActive()) ? 'DRVBOT' : 'EXTOS',
+        activeTabOrPane: String(window.focusKey || 'pane-main'),
+        visibleSurface: document.getElementById('mgr') && !document.getElementById('mgr').hidden ? 'site-manager' : 'dev-ui',
+        focusedFile: 'none',
+        recentErrors
+    };
+}
+
 function applyPhoneticCorrections(raw) {
     let text = String(raw || '').toLowerCase().trim().replace(/[.!?,;]+$/g, '').trim();
     for (const [wrong, right] of Object.entries(classifier.corrections || {})) {
         text = text.replace(new RegExp(`\\b${wrong}\\b`, 'gi'), right);
     }
-    return text;
+    // Preserve exact domain aliases (DRVBOT, EXTOS, content-pair-sync.js, devpatch.js, etc.)
+    return normalizeDomainSpeech(text);
 }
 
 // ---------- Unified Visual DOM Overlay & Pointer ----------
@@ -1305,6 +1346,40 @@ async function liveRunTool(fc) {
         else if (args.intent) out = { ok: await executeSingleIntent(args.intent) };
     } else if (fc.name === 'teach_command') {
         out = { ok: await teachModel(args.phrase, args.intent) };
+    } else if (fc.name === 'plan_patch_context') {
+        const normalizedReq = normalizeDomainSpeech(args.spoken_request || '');
+        const telemetry = captureLiveTelemetrySnapshot();
+        if (window.ExtNeuralPipeline && typeof window.ExtNeuralPipeline.compileIntent === 'function') {
+            const compiled = await window.ExtNeuralPipeline.compileIntent(normalizedReq, { telemetry });
+            const ir = compiled && compiled.intentIR;
+            const conf = ir && typeof ir.confidence === 'number' ? ir.confidence : 0;
+            const cq = ir && ir.clarifyQuestion ? String(ir.clarifyQuestion).trim() : null;
+            if (!compiled || !compiled.ok || !ir) {
+                out = { ok: false, error: (compiled && compiled.error) || 'Intent compilation failed' };
+            } else if (conf < 0.75 || cq) {
+                const shortQ = (cq || 'Should this change target EXTOS or DRVBOT?').split(/\s+/).slice(0, 12).join(' ');
+                voiceHudShow(`❓ ${shortQ}`, true, 4000);
+                out = {
+                    ok: true,
+                    needsClarification: true,
+                    confidence: conf,
+                    clarifyQuestion: shortQ,
+                    instruction: 'Speak ONLY clarifyQuestion (<= 12 words) and wait for user reply before pulling code or patching.'
+                };
+            } else {
+                out = {
+                    ok: true,
+                    needsClarification: false,
+                    confidence: conf,
+                    target_repo: ir.target_repo,
+                    normalized_spec: ir.normalized_spec,
+                    candidate_targets: ir.candidate_targets || [],
+                    expected_contracts: ir.expected_contracts || []
+                };
+            }
+        } else {
+            out = { ok: false, error: 'ExtNeuralPipeline unavailable', normalized_request: normalizedReq, telemetry };
+        }
     }
     out.elapsed_ms = Math.round(performance.now() - t0);
     voiceHudShow(`⚡ ${fc.name} · ${fmtMs(t0)}`, true, 2000);
@@ -1343,7 +1418,8 @@ async function geminiLiveStart() {
                         { name: 'get_targets', description: 'Scan DOM and return numbered UI targets' },
                         { name: 'ui_action', description: 'Act on a UI target', parameters: { type: 'OBJECT', properties: { n: { type: 'INTEGER' }, label: { type: 'STRING' }, action: { type: 'STRING' }, text: { type: 'STRING' }, submit: { type: 'BOOLEAN' }, key: { type: 'STRING' }, direction: { type: 'STRING' } }, required: ['action'] } },
                         { name: 'window_action', description: 'Open site/url or run EXT OS intent', parameters: { type: 'OBJECT', properties: { app_name: { type: 'STRING' }, url: { type: 'STRING' }, intent: { type: 'STRING' } } } },
-                        { name: 'teach_command', description: 'Teach a voice shortcut', parameters: { type: 'OBJECT', properties: { phrase: { type: 'STRING' }, intent: { type: 'STRING' } }, required: ['phrase', 'intent'] } }
+                        { name: 'teach_command', description: 'Teach a voice shortcut', parameters: { type: 'OBJECT', properties: { phrase: { type: 'STRING' }, intent: { type: 'STRING' } }, required: ['phrase', 'intent'] } },
+                        { name: 'plan_patch_context', description: 'Compile a spoken code-change request into a Dual-Repo Intent IR and Retrieval Manifest with disambiguation gate', parameters: { type: 'OBJECT', properties: { spoken_request: { type: 'STRING' } }, required: ['spoken_request'] } }
                     ]
                 }]
             }

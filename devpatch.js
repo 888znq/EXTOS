@@ -26,6 +26,8 @@ const path = require('path');
 const crypto = require('crypto');
 const vm = require('vm');
 const cp = require('child_process');
+let contextGraphMod = null;
+try { contextGraphMod = require('./context-graph'); } catch (e) { contextGraphMod = null; }
 
 const ROOT = __dirname;
 const ENABLED = process.env.DEV_PATCH !== '0';
@@ -695,6 +697,20 @@ function jsProblem(name, text) {
     new vm.Script('(function (exports, require, module, __filename, __dirname) {' + text + '\n})', { filename: name });
     return '';
   } catch (e) {
+    // ES module fallback (import/export syntax in browser modules like extos-voice-ai.js / intent-embed.js)
+    if (/Cannot use import statement|Unexpected token 'export'|export declarations may only appear/i.test(String(e && e.message))) {
+      const tmpEsm = path.join(DIR, '__esm-check-' + Date.now() + '-' + Math.random().toString(36).slice(2) + '.mjs');
+      try {
+        fs.mkdirSync(DIR, { recursive: true });
+        fs.writeFileSync(tmpEsm, text, 'utf8');
+        const chk = cp.spawnSync(process.execPath, ['--check', tmpEsm], { encoding: 'utf8', timeout: 5000 });
+        try { fs.unlinkSync(tmpEsm); } catch (e2) {}
+        if (chk.status === 0) return '';
+        return String((chk.stderr || chk.stdout || e.message)).trim().split('\n').slice(0, 3).join(' | ');
+      } catch (e3) {
+        try { fs.unlinkSync(tmpEsm); } catch (e4) {}
+      }
+    }
     const m = /:(\d+)\b/.exec(String(e.stack || '').split('\n')[0]);
     return (m ? 'line ' + m[1] + ': ' : '') + e.name + ': ' + e.message;
   }
@@ -1007,6 +1023,15 @@ async function applyPatch(text, opts) {
     return fail('\ud83d\uded1 REFERENCE CHECK: ' + badRef.join('; ') + '.\n\nThe patch was NOT applied and NOTHING WAS CHANGED. Create the file in the same patch (FILE header, empty OLD) or fix the reference.', 'REF_GUARD');
   }
 
+  const cgCheck = getGraphInstance(false);
+  if (cgCheck) {
+    const cRes = cgCheck.checkContractIntegrity(cgCheck.discovery.selfLabel, aMap);
+    if (!cRes.ok && cRes.violations && cRes.violations.length) {
+      devWorkspace = Object.assign({}, before);
+      return fail('\ud83d\uded1 CONTRACT INTEGRITY GATE: ' + cRes.violations.map(function (v) { return v.reason; }).join('; ') + '.\n\nThe patch was NOT applied and NOTHING WAS CHANGED.', 'CONTRACT_INTEGRITY');
+    }
+  }
+
   if (changed.some(isServerSide)) {
     dlog('CANARY', 'booting the patched server on a scratch port...');
     const c = await bootCanary(devWorkspace);
@@ -1060,6 +1085,7 @@ async function applyPatch(text, opts) {
   hist.redo = [];
   histSave();
   dlog('PATCH', 'OK ' + blocks.length + ' block(s): ' + label);
+  try { const _cg = getGraphInstance(false); if (_cg) _cg.build(false); } catch (e) {}
 
   // Automatic zero-click push immediately after verified healthy patch (runs BEFORE any server restart)
   const wantAutoPush = AUTO_PUSH && opts.autoPush !== false && ghReady();
@@ -1347,7 +1373,7 @@ async function gh(method, p, body) {
   return data;
 }
 function blobSha(buf) { return crypto.createHash('sha1').update(Buffer.concat([Buffer.from('blob ' + buf.length + '\0'), buf])).digest('hex'); }
-const PUSH_BASE = ['server.js', 'engine.js', 'autotrade.js', 'settings.js', 'botsettings.js', 'package.json', 'package-lock.json', 'public/index.html', 'public/dev.html', 'public/js/bridge-client.js', 'src/ws-bridge.js', 'extos-server.js', 'extos-chrome-shim.js', 'index.html', 'manifest.json', 'rules.json', 'adblock_rules.json', 'devpatch.js', 'supervisor.js', 'start.bat', 'start.sh', 'README.md', 'DEVPATCH.md', '.gitignore'];
+const PUSH_BASE = ['server.js', 'engine.js', 'autotrade.js', 'settings.js', 'botsettings.js', 'package.json', 'package-lock.json', 'public/index.html', 'public/dev.html', 'public/js/bridge-client.js', 'src/ws-bridge.js', 'extos-server.js', 'extos-chrome-shim.js', 'index.html', 'manifest.json', 'rules.json', 'adblock_rules.json', 'context-graph.js', 'devpatch.js', 'supervisor.js', 'start.bat', 'start.sh', 'README.md', 'DEVPATCH.md', '.gitignore'];
 
 async function pushToGitHub() {
   if (!ghReady()) await syncKeysFromFirebase();
@@ -1433,6 +1459,314 @@ async function stableAction(action) {
   throw new Error('Unknown action.');
 }
 
+// ---------- Stage 5: Pre-Apply Verification Gate, Contract Integrity & Atomic Dual-Repo Mirror-Sync ----------
+function getGraphInstance(force) {
+  if (!contextGraphMod) return null;
+  try {
+    const cg = contextGraphMod.getContextGraph({ root: ROOT, fresh: !!force });
+    if (force) cg.build(true);
+    return cg;
+  } catch (e) {
+    dlog('GRAPH', 'init error: ' + e.message);
+    return null;
+  }
+}
+
+function getSurroundingLines(text, searchSnippet, radius) {
+  const rad = radius || 8;
+  const lines = String(text || '').split('\n');
+  const firstLine = String(searchSnippet || '').split('\n').map(function (l) { return l.trim(); }).filter(Boolean)[0] || '';
+  if (!firstLine) return lines.slice(0, Math.min(20, lines.length)).map(function (l, i) { return 'L' + (i + 1) + ': ' + l; }).join('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].indexOf(firstLine.slice(0, 48)) >= 0) {
+      const a = Math.max(0, i - rad);
+      const b = Math.min(lines.length - 1, i + rad);
+      const out = [];
+      for (let k = a; k <= b; k++) out.push('L' + (k + 1) + ': ' + lines[k]);
+      return out.join('\n');
+    }
+  }
+  return lines.slice(0, Math.min(20, lines.length)).map(function (l, i) { return 'L' + (i + 1) + ': ' + l; }).join('\n');
+}
+
+function writeAtomicInRoot(repoRoot, rel, text, useCrlf) {
+  const abs = path.join(repoRoot, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  const data = Buffer.from(useCrlf ? text.replace(/\n/g, '\r\n') : text, 'utf8');
+  const tmp = abs + '.devtmp';
+  fs.writeFileSync(tmp, data);
+  fs.renameSync(tmp, abs);
+  return data;
+}
+
+function restoreDualSnapshots(dualSnaps) {
+  const errs = [];
+  for (let i = 0; i < dualSnaps.length; i++) {
+    const s = dualSnaps[i];
+    const abs = path.join(s.repoRoot, s.file);
+    try {
+      if (!s.existed) {
+        try { fs.unlinkSync(abs); } catch (e) {}
+      } else {
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        const tmp = abs + '.devtmp';
+        fs.writeFileSync(tmp, s.raw);
+        fs.renameSync(tmp, abs);
+      }
+    } catch (e) {
+      errs.push(s.repo + ':' + s.file + ': ' + e.message);
+    }
+  }
+  return errs;
+}
+
+/**
+ * Structured PATCH_READY applier with 3 in-memory pre-apply gates:
+ *   Gate 1: Unique Anchor Gate (0 or >1 matches rejected with surroundingLines)
+ *   Gate 2: Syntax Gate (vm.Script + node --check ESM fallback + JSON.parse)
+ *   Gate 3: Contract Integrity Gate (context-graph.js cross-boundary check)
+ * Plus Atomic Mirror-Sync Policy:
+ *   - If syncMirrors === true and mirrorStatus === 'MIRROR-SYNCED', writes atomically to BOTH repos (full rollback on failure).
+ *   - If mirrorStatus === 'MIRROR-DRIFTED', NEVER blindly overwrites sibling unless explicit sibling edits exist.
+ */
+async function applyStructuredEdits(payload) {
+  payload = payload || {};
+  const edits = Array.isArray(payload.edits) ? payload.edits : [];
+  const syncMirrors = !!payload.syncMirrors;
+  const allowContractWarnings = payload.allowContractWarnings !== false;
+  if (!edits.length) {
+    return { ok: false, gate: 'INPUT', reasonCode: 'EMPTY_EDITS', error: 'No edits provided.' };
+  }
+
+  const cg = getGraphInstance(false);
+  const selfRepo = cg ? cg.discovery.selfLabel : 'EXTOS';
+  const reposMap = cg ? cg.discovery.repos : (function () { const m = {}; m[selfRepo] = ROOT; return m; })();
+
+  // Load current buffers in memory per repo:file
+  const beforeBuffers = {}; // "REPO:file" -> { repo, repoRoot, file, text, crlf, existed, raw }
+  const afterBuffers = {};  // "REPO:file" -> string
+  const explicitTargetKeys = new Set();
+
+  for (let i = 0; i < edits.length; i++) {
+    const ed = edits[i] || {};
+    const repo = String(ed.repo || selfRepo).toUpperCase();
+    const repoRoot = reposMap[repo];
+    const rel = String(ed.file || '').replace(/\\/g, '/').replace(/^\.?\//, '');
+    if (!repoRoot) {
+      return {
+        ok: false, gate: 'GATE_1_ANCHOR', reasonCode: 'UNKNOWN_REPO',
+        error: 'Target repo "' + repo + '" is not mounted on local disk.',
+        diagnostics: { failingEdit: ed, reason: 'Repo not found on disk: ' + repo, surroundingLines: '' }
+      };
+    }
+    if (!rel || rel.split('/').indexOf('..') >= 0 || path.isAbsolute(rel) || PROTECTED.test(rel)) {
+      return {
+        ok: false, gate: 'GATE_1_ANCHOR', reasonCode: 'PROTECTED',
+        error: 'Protected or invalid target path: ' + rel,
+        diagnostics: { failingEdit: ed, reason: 'Path is protected or invalid: ' + rel, surroundingLines: '' }
+      };
+    }
+
+    const key = repo + ':' + rel;
+    explicitTargetKeys.add(key);
+    if (!beforeBuffers[key]) {
+      const abs = path.resolve(repoRoot, rel);
+      if (abs.indexOf(repoRoot + path.sep) !== 0) {
+        return { ok: false, gate: 'GATE_1_ANCHOR', reasonCode: 'PATH_ESCAPE', error: 'Path escapes repo root: ' + rel };
+      }
+      let raw = null;
+      try { raw = fs.readFileSync(abs); } catch (e) { raw = null; }
+      const rawTxt = raw ? raw.toString('utf8') : '';
+      const normTxt = rawTxt.replace(/\r\n/g, '\n');
+      beforeBuffers[key] = { repo: repo, repoRoot: repoRoot, file: rel, text: normTxt, crlf: rawTxt.indexOf('\r\n') >= 0, existed: raw !== null, raw: raw };
+      afterBuffers[key] = normTxt;
+    }
+
+    // GATE 1: Unique Anchor Gate (in memory)
+    const search = normNL(ed.search || '');
+    const replace = normNL(ed.replace || '');
+    const curText = afterBuffers[key];
+
+    if (!search.trim()) {
+      if (beforeBuffers[key].existed) {
+        return {
+          ok: false, gate: 'GATE_1_ANCHOR', reasonCode: 'EMPTY_SEARCH_ON_EXISTING',
+          error: 'Empty search block on existing file ' + key,
+          diagnostics: { failingEdit: ed, reason: 'Existing file requires exact unique search anchor.', surroundingLines: getSurroundingLines(curText, '', 10) }
+        };
+      }
+      afterBuffers[key] = replace.replace(/\n*$/, '\n');
+      continue;
+    }
+
+    const occ = countOcc(curText, search);
+    if (occ === 0) {
+      return {
+        ok: false, gate: 'GATE_1_ANCHOR', reasonCode: 'ANCHOR_NOT_FOUND',
+        error: 'Unique Anchor Gate failed: search block matched 0 times in ' + key,
+        diagnostics: {
+          failingEdit: { repo: repo, file: rel, symbol: ed.symbol || null, search: search.slice(0, 400) },
+          reason: 'Search snippet matched 0 times in ' + key,
+          surroundingLines: getSurroundingLines(curText, search, 10)
+        }
+      };
+    }
+    if (occ > 1) {
+      return {
+        ok: false, gate: 'GATE_1_ANCHOR', reasonCode: 'ANCHOR_AMBIGUOUS',
+        error: 'Unique Anchor Gate failed: search block matched ' + occ + ' times in ' + key,
+        diagnostics: {
+          failingEdit: { repo: repo, file: rel, symbol: ed.symbol || null, search: search.slice(0, 400) },
+          reason: 'Search snippet matched ' + occ + ' times (must be unique). Include more surrounding context lines.',
+          surroundingLines: getSurroundingLines(curText, search, 10)
+        }
+      };
+    }
+    if (search === replace) {
+      return {
+        ok: false, gate: 'GATE_1_ANCHOR', reasonCode: 'NOOP_EDIT',
+        error: 'No-op edit: replace equals search in ' + key,
+        diagnostics: { failingEdit: ed, reason: 'Replace text is identical to search text.', surroundingLines: getSurroundingLines(curText, search, 6) }
+      };
+    }
+    const idx = curText.indexOf(search);
+    afterBuffers[key] = curText.slice(0, idx) + replace + curText.slice(idx + search.length);
+  }
+
+  // GATE 2: In-Memory Syntax Gate (vm.Script + node --check ESM fallback + JSON.parse)
+  const touchedKeys = Object.keys(afterBuffers);
+  for (let i = 0; i < touchedKeys.length; i++) {
+    const k = touchedKeys[i];
+    const meta = beforeBuffers[k];
+    const why = syntaxProblem(meta.file, afterBuffers[k]);
+    if (why) {
+      return {
+        ok: false, gate: 'GATE_2_SYNTAX', reasonCode: 'SYNTAX_GUARD',
+        error: 'Syntax Gate failed on ' + k + ': ' + why,
+        diagnostics: {
+          failingEdit: { repo: meta.repo, file: meta.file },
+          reason: why,
+          surroundingLines: getSurroundingLines(afterBuffers[k], '', 15)
+        }
+      };
+    }
+  }
+
+  // GATE 3: Contract Integrity Gate (via context-graph.js)
+  const contractWarnings = [];
+  if (cg) {
+    const byRepoPatched = {};
+    touchedKeys.forEach(function (k) {
+      const m = beforeBuffers[k];
+      if (!byRepoPatched[m.repo]) byRepoPatched[m.repo] = {};
+      byRepoPatched[m.repo][m.file] = afterBuffers[k];
+    });
+    const repoNames = Object.keys(byRepoPatched);
+    for (let i = 0; i < repoNames.length; i++) {
+      const rName = repoNames[i];
+      const chk = cg.checkContractIntegrity(rName, byRepoPatched[rName]);
+      if (chk.warnings && chk.warnings.length) {
+        chk.warnings.forEach(function (w) { contractWarnings.push(w); });
+      }
+      if (!chk.ok && chk.violations && chk.violations.length) {
+        const v0 = chk.violations[0];
+        return {
+          ok: false, gate: 'GATE_3_CONTRACT', reasonCode: 'CONTRACT_INTEGRITY',
+          error: 'Contract Integrity Gate blocked patch: ' + chk.violations.map(function (v) { return v.reason; }).join('; '),
+          diagnostics: {
+            failingEdit: { repo: rName, file: v0.file, contract: v0.contract },
+            reason: v0.reason,
+            violations: chk.violations,
+            surroundingLines: getSurroundingLines(byRepoPatched[rName][v0.file] || '', v0.contract, 8)
+          }
+        };
+      }
+    }
+  }
+
+  // ATOMIC MIRROR-SYNC POLICY
+  const mirrorActions = [];
+  const mirrorSkippedDrifted = [];
+  const writePlan = []; // [{ repo, repoRoot, file, text, crlf, existed, raw, mirrorPropagated }]
+
+  for (let i = 0; i < touchedKeys.length; i++) {
+    const k = touchedKeys[i];
+    const m = beforeBuffers[k];
+    writePlan.push({
+      repo: m.repo, repoRoot: m.repoRoot, file: m.file, text: afterBuffers[k],
+      crlf: m.crlf, existed: m.existed, raw: m.raw, mirrorPropagated: false
+    });
+
+    if (syncMirrors && cg && cg.discovery.siblingFound) {
+      const siblingRepo = m.repo === 'EXTOS' ? 'DRVBOT' : 'EXTOS';
+      const sibKey = siblingRepo + ':' + m.file;
+      const sibRoot = reposMap[siblingRepo];
+      if (sibRoot && !explicitTargetKeys.has(sibKey)) {
+        const status = cg.getMirrorStatus(m.file);
+        if (status === 'MIRROR-SYNCED') {
+          const sibAbs = path.resolve(sibRoot, m.file);
+          let sibRaw = null;
+          try { sibRaw = fs.readFileSync(sibAbs); } catch (e) { sibRaw = null; }
+          const sibStr = sibRaw ? sibRaw.toString('utf8') : '';
+          writePlan.push({
+            repo: siblingRepo, repoRoot: sibRoot, file: m.file, text: afterBuffers[k],
+            crlf: sibStr.indexOf('\r\n') >= 0, existed: sibRaw !== null, raw: sibRaw, mirrorPropagated: true
+          });
+          mirrorActions.push(m.repo + ' -> ' + siblingRepo + ':' + m.file);
+        } else if (status === 'MIRROR-DRIFTED') {
+          mirrorSkippedDrifted.push({
+            file: m.file,
+            skippedRepo: siblingRepo,
+            reason: 'MIRROR-DRIFTED: refused blind overwrite of ' + siblingRepo + ':' + m.file + ' without explicit repo-specific edits.'
+          });
+        }
+      }
+    }
+  }
+
+  // Transactional atomic write across all planned files (with full rollback on ANY failure)
+  const applied = [];
+  try {
+    for (let i = 0; i < writePlan.length; i++) {
+      const wp = writePlan[i];
+      const data = writeAtomicInRoot(wp.repoRoot, wp.file, wp.text, wp.crlf);
+      const expectedSha = sha(data);
+      const verifyRaw = fs.readFileSync(path.join(wp.repoRoot, wp.file));
+      if (!verifyRaw || sha(verifyRaw) !== expectedSha) {
+        throw new Error('Post-write checksum mismatch on ' + wp.repo + ':' + wp.file);
+      }
+      const postSyntax = syntaxProblem(wp.file, verifyRaw.toString('utf8').replace(/\r\n/g, '\n'));
+      if (postSyntax) {
+        throw new Error('Post-write syntax verification failed on ' + wp.repo + ':' + wp.file + ': ' + postSyntax);
+      }
+      applied.push(wp.repo + ':' + wp.file + (wp.mirrorPropagated ? ' (mirror-synced)' : ''));
+    }
+  } catch (writeErr) {
+    const revErrs = restoreDualSnapshots(writePlan);
+    return {
+      ok: false, gate: 'WRITE_ATOMIC', reasonCode: 'WRITE_REVERTED', reverted: true,
+      error: 'Atomic write failed (' + writeErr.message + '). Rolled back all files across both repos.' +
+        (revErrs.length ? ' Rollback warnings: ' + revErrs.join('; ') : '')
+    };
+  }
+
+  // Refresh incremental context-graph cache so subsequent calls see updated hashes/symbols
+  try { if (cg) cg.build(false); } catch (e) {}
+
+  dlog('PATCH', 'STRUCTURED OK: ' + applied.join(', '));
+  emitBridge('patch_applied', { structured: true, changed: applied, mirrorActions: mirrorActions });
+
+  return {
+    ok: true,
+    stage: 'patched',
+    applied: applied,
+    mirrorActions: mirrorActions,
+    mirrorSkippedDrifted: mirrorSkippedDrifted,
+    contractWarnings: allowContractWarnings ? contractWarnings : [],
+    summary: String(payload.summary || ('Applied ' + edits.length + ' verified edit(s).'))
+  };
+}
+
 // ---------- HTTP ----------
 function loopback(req) {
   const a = req.socket && req.socket.remoteAddress;
@@ -1493,6 +1827,7 @@ function makeHandler(SECRET) {
     classify: async function (b) { return Object.assign({ ok: true }, classify(b.text)); },
     errreport: async function (b) { return runtimeReport(b.errors); },
     apply: async function (b) { return applyPatch(b.patch, b.opts); },
+    'apply-structured': async function (b) { return applyStructuredEdits(b); },
     undo: async function (b) { return stepHistory('undo', !!b.force); },
     redo: async function (b) { return stepHistory('redo', !!b.force); },
     restart: async function () {
@@ -1507,10 +1842,50 @@ function makeHandler(SECRET) {
     stable: async function (b) { return stableAction(String(b.action || '')); },
     ackerror: async function () { try { fs.unlinkSync(LAST_ERR); } catch (e) { /* ignore */ } return { ok: true }; }
   };
-  const locked = { apply: 1, undo: 1, redo: 1, push: 1, stable: 1, keys: 1 };
+  const locked = { apply: 1, 'apply-structured': 1, undo: 1, redo: 1, push: 1, stable: 1, keys: 1 };
   return function handle(req, res, pathname) {
     if (!ENABLED) return false;
     if (!ALLOW_REMOTE && !loopback(req)) return false;
+    // Stage 5: 4 Local Context Graph API Endpoints (with CORS for EXTOS Chrome extension & localhost)
+    if (pathname === '/api/context-atlas' || pathname === '/api/context-preview' || pathname === '/api/context-slice' || pathname === '/api/context-grep') {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-dev-secret, X-Admin-Key');
+      if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return true; }
+      const cg = getGraphInstance(false);
+      if (!cg) { send(res, 503, { ok: false, error: 'context-graph.js module unavailable' }); return true; }
+      if (pathname === '/api/context-atlas') {
+        if (req.method !== 'GET') { send(res, 405, { ok: false, error: 'Use GET for /api/context-atlas' }); return true; }
+        try {
+          const forceRefresh = String(req.url || '').indexOf('refresh=1') >= 0;
+          if (forceRefresh) cg.build(true);
+          else cg.build(false);
+          send(res, 200, cg.getAtlas());
+        } catch (e) {
+          send(res, 500, { ok: false, error: String((e && e.message) || e) });
+        }
+        return true;
+      }
+      if (req.method !== 'POST') { send(res, 405, { ok: false, error: 'Use POST for ' + pathname }); return true; }
+      readBody(req, 2 * 1024 * 1024).then(function (raw) {
+        let b = {};
+        try { b = raw ? JSON.parse(raw) : {}; } catch (e) { send(res, 400, { ok: false, error: 'Bad JSON' }); return; }
+        try {
+          if (pathname === '/api/context-preview') {
+            send(res, 200, cg.getPreview(b.targets || b.files || []));
+          } else if (pathname === '/api/context-slice') {
+            send(res, 200, cg.getSliceBundle(b));
+          } else if (pathname === '/api/context-grep') {
+            send(res, 200, cg.grepRepos(b));
+          }
+        } catch (e2) {
+          send(res, 500, { ok: false, error: String((e2 && e2.message) || e2) });
+        }
+      }).catch(function (e) {
+        try { send(res, 500, { ok: false, error: String((e && e.message) || e) }); } catch (x) {}
+      });
+      return true;
+    }
     if (pathname === '/dev' || pathname === '/dev/') {
       if (req.method !== 'GET') return false;
       fs.readFile(path.join(ROOT, 'public', 'dev.html'), function (err, buf) {
@@ -1522,9 +1897,30 @@ function makeHandler(SECRET) {
     }
     if (pathname.indexOf('/dev/api/') !== 0) return false;
     const name = pathname.slice(9);
+    if (req.method === 'OPTIONS' && req.headers.origin && String(req.headers.origin).indexOf('chrome-extension://') === 0 && loopback(req)) {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': req.headers.origin,
+        'Access-Control-Allow-Methods': 'POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, x-dev-secret'
+      });
+      res.end();
+      return true;
+    }
     if (req.method !== 'POST' || !routes[name]) { send(res, 404, { ok: false, error: 'Not found' }); return true; }
     const origin = req.headers.origin;
-    if (origin) { let oh = ''; try { oh = new URL(origin).host; } catch (e) { /* ignore */ } if (oh !== req.headers.host) { send(res, 403, { ok: false, error: 'Cross-origin request refused' }); return true; } }
+    if (origin) {
+      let oh = '', op = '';
+      try { const ou = new URL(origin); oh = ou.host; op = ou.protocol; } catch (e) { /* ignore */ }
+      const allowedExtOrigin = op === 'chrome-extension:' && loopback(req);
+      if (allowedExtOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-dev-secret');
+      } else if (oh !== req.headers.host) {
+        send(res, 403, { ok: false, error: 'Cross-origin request refused' });
+        return true;
+      }
+    }
     const sc = NO_SECRET ? 200 : secretOk(req, SECRET);
     if (sc !== 200) { send(res, sc, { ok: false, error: sc === 429 ? 'Too many wrong secrets: wait a minute.' : 'Wrong or missing dev secret.' }); return true; }
     readBody(req, 3 * 1024 * 1024).then(function (raw) {
@@ -1593,6 +1989,6 @@ function attach(httpMod) {
 module.exports = {
   attach: attach,
   handle: function (req, res, pathname) { return handle(req, res, pathname); },
-  _test: { parseAllBlocks: parseAllBlocks, scanWorkspace: scanWorkspace, selectFilesForPrompt: selectFilesForPrompt, makePayload: makePayload, syntaxProblem: syntaxProblem, parityProblem: parityProblem, classify: classify, bootCanary: bootCanary, applyPatch: applyPatch }
+  _test: { parseAllBlocks: parseAllBlocks, scanWorkspace: scanWorkspace, selectFilesForPrompt: selectFilesForPrompt, makePayload: makePayload, syntaxProblem: syntaxProblem, parityProblem: parityProblem, classify: classify, bootCanary: bootCanary, applyPatch: applyPatch, applyStructuredEdits: applyStructuredEdits, getGraphInstance: getGraphInstance }
 };
 // ===== END OF PART 2 (devpatch_part2.js) =====

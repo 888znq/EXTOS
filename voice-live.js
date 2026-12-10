@@ -24,13 +24,117 @@
     { model: 'models/gemini-2.5-flash-native-audio-latest', ver: 'v1beta' }
   ];
 
+
+  // ---------- Stage 2: Exact Static Neural Intent Compiler Prompt, Domain Normalizer & Live Telemetry ----------
+  var NEURAL_INTENT_COMPILER_SYSTEM_PROMPT = '[RUNTIME NEURAL INTENT COMPILER — SYSTEM PROMPT]\nYou are the Neural Intent Compiler for a dual-repo JavaScript system (`EXTOS-main` Chrome extension + local server + voice dev workspace, and `DRVBOT-main` Node trading bot + web UI).\nYour ONLY job is to translate a raw spoken developer request + Live UI Snapshot + Static Dual-Repo Atlas into an unambiguous JSON Intent IR and Retrieval Manifest so downstream tools fetch the exact minimum-complete code slices with minimal false positives or blind spots.\n\nPRECISION RULES:\n1. NEVER invent filenames, symbols, routes, or DOM IDs. Cite only paths/symbols present in the Dual-Repo Atlas or Live UI Snapshot.\n2. DE-NOISE & DISTILL: Fix speech-to-text errors, resolve pronouns ("this", "that", "it", "here") strictly against the Live UI Snapshot, and rewrite casual/Hinglish speech into an exact technical spec (Current Behavior -> Desired Behavior -> Edge Cases -> Acceptance Criteria).\n3. TRACE THE FULL CAUSAL CHAIN: Map every affected layer:\n   Trigger (UI/Voice/Timer/Extension) -> Transport (HTTP/WS/chrome.runtime/postMessage) -> Handler/Engine -> State/Storage -> Render/CSS.\n   Every layer that must change or whose contract must be verified MUST be included.\n4. MULTI-ASPECT QUERY SYNTHESIS: Output 4 orthogonal queries for hybrid retrieval:\n   - `ui_dom_query`: visual controls, DOM IDs, CSS selectors, panels\n   - `bridge_contract_query`: HTTP routes, WS events, chrome.runtime/postMessage actions\n   - `symbol_logic_query`: function/class names, trading/sync/layout logic\n   - `error_symptom_query`: error text, failure states, race conditions, state keys\n5. STRICT DISAMBIGUATION GATE:\n   - If the request touches any drifted mirror file (`devpatch.js`, `server.js`, `settings.js`, `public/js/chart.js`, `public/js/control-bar.js`, `public/css/app.css`) and repo ownership is not explicit in speech or Live UI Snapshot, set `confidence < 0.75` and provide ONE crisp <=12-word spoken `clarifyQuestion`.\n   - If two UI surfaces could reasonably match (e.g., EXTOS `js/browser-bars.js` vs DRVBOT `public/js/control-bar.js`), ask ONE short `clarifyQuestion` instead of guessing.\n6. MINIMAL-COMPLETE TARGETING:\n   - Use `mode: "full"` for files <= 10 KB and `mode: "slice"` (with specific symbols/sections) or `mode: "preview"` for files > 10 KB.\n   - Separate read-only schema/contract checks with `role: "verifyOnly"` vs `role: "edit"`.\n\nOUTPUT STRICT JSON ONLY:\n{\n  "normalized_spec": "Concise, unambiguous engineering requirement",\n  "current_behavior": "Observed current behavior or unknown",\n  "desired_behavior": "Exact target behavior",\n  "acceptance_criteria": ["Testable criterion 1", "Testable criterion 2"],\n  "target_repo": "EXTOS | DRVBOT | BOTH | AMBIGUOUS",\n  "causal_chain": ["Trigger", "Transport", "Handler", "State", "Render"],\n  "multi_aspect_queries": {\n    "ui_dom_query": "...",\n    "bridge_contract_query": "...",\n    "symbol_logic_query": "...",\n    "error_symptom_query": "..."\n  },\n  "candidate_targets": [\n    { "repo": "EXTOS|DRVBOT", "file": "relative/path.js", "mode": "full|slice|preview", "symbols": ["symA"], "role": "edit|verifyOnly" }\n  ],\n  "expected_contracts": ["http:/api/...", "msg:...", "dom:#...", "state:..."],\n  "confidence": 0.0,\n  "clarifyQuestion": null\n}';
+
+  var DOMAIN_PHONETIC_RULES = [
+    [/\b(?:drive\s*bot|deriv\s*bot|d\s*r\s*v\s*bot|dr\s*bot)\b/gi, 'DRVBOT'],
+    [/\b(?:ex\s*tos|ext\s*os|x\s*tos|ex\s*t\s*o\s*s)\b/gi, 'EXTOS'],
+    [/\b(?:pair\s*sink|pair\s*sync|pairs?\s*ink)\b/gi, 'content-pair-sync.js'],
+    [/\b(?:pocket\s*option|p\.?o\.?\s*bridge|p\.?o\.?\s*auth)\b/gi, 'content-po-*'],
+    [/\b(?:dev\s*patch|deaf\s*patch|depth\s*patch)\b/gi, 'devpatch.js'],
+    [/\b(?:layout\s*tiling|tile\s*layout|split\s*tile|tiling)\b/gi, 'layout-tiling.js'],
+    [/\b(?:browser\s*bars?|address\s*bar|omni\s*box)\b/gi, 'browser-bars.js'],
+    [/\b(?:control\s*bar|range\s*pill|trade\s*pill)\b/gi, 'control-bar.js'],
+    [/\b(?:site\s*manager|apps?\s*grid|hive\s*grid)\b/gi, 'site-manager.js'],
+    [/\b(?:dev\s*engine|patch\s*engine)\b/gi, 'dev-engine.js'],
+    [/\b(?:dev\s*ui|dev\s*bar)\b/gi, 'dev-ui.js'],
+    [/\b(?:bot\s*sync|bot\s*sink)\b/gi, 'bot-sync.js'],
+    [/\b(?:core\s*log|event\s*log)\b/gi, 'core-log.js'],
+    [/\b(?:http\s*routes?|api\s*routes?)\b/gi, 'http-routes.js'],
+    [/\b(?:ws\s*bridge|web\s*socket\s*bridge)\b/gi, 'ws-bridge.js'],
+    [/\b(?:context\s*graph|repo\s*atlas)\b/gi, 'context-graph.js']
+  ];
+
+  function normalizeDomainSpeech(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return '';
+    for (var i = 0; i < DOMAIN_PHONETIC_RULES.length; i++) {
+      s = s.replace(DOMAIN_PHONETIC_RULES[i][0], DOMAIN_PHONETIC_RULES[i][1]);
+    }
+    return s.replace(/\s+/g, ' ').trim();
+  }
+
+  function detectVisibleSurface() {
+    try {
+      var mgr = document.getElementById('mgr');
+      if (mgr && !mgr.hidden) return 'site-manager';
+      var logPanel = document.getElementById('dev-log-panel');
+      if (logPanel && !logPanel.hidden) return 'core-log';
+      if (activeTarget === '__drvbot__' || (window.BotRepo && typeof window.BotRepo.isActive === 'function' && window.BotRepo.isActive())) {
+        return 'control-bar/chart (DRVBOT)';
+      }
+      if (activeTarget && window.__botPaneKey && activeTarget === window.__botPaneKey) {
+        return 'dev.html/control-bar (DRVBOT)';
+      }
+      var ae = document.activeElement;
+      if (ae && ae.closest) {
+        if (ae.closest('#dev-bar, #dev-control-bar')) return 'dev-ui';
+        if (ae.closest('#navRow, #tabBar, #bmBar')) return 'browser-bars';
+        if (ae.closest('#panesWrapper')) return 'layout-tiling';
+      }
+    } catch (e) {}
+    return 'layout-tiling/browser-bars';
+  }
+
+  function getLatestCoreLogErrors(maxCount) {
+    var lim = maxCount || 2;
+    try {
+      if (typeof window.devSessionErrors === 'function') {
+        var errs = window.devSessionErrors();
+        if (Array.isArray(errs) && errs.length) {
+          return errs.slice(-lim).map(function (e) {
+            return (e.f ? e.f + ':' + (e.l || 0) + ' ' : '') + String(e.m || '').slice(0, 120);
+          });
+        }
+      }
+      var raw = localStorage.getItem('split-view:log:v1');
+      if (raw) {
+        var arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          return arr.filter(function (en) {
+            return en && (en.k === 'ERROR' || en.k === 'NET-ERR' || en.k === 'REJECT');
+          }).slice(-lim).map(function (en) {
+            return String(en.k + ': ' + (en.m || '')).slice(0, 130);
+          });
+        }
+      }
+    } catch (e) {}
+    return [];
+  }
+
+  // Dynamic ~100-token Live Telemetry Snapshot (injected ONLY in dynamic user turn, NEVER in systemInstruction)
+  function captureLiveTelemetrySnapshot() {
+    var targetLbl = hooks && hooks.getTargetLabel ? hooks.getTargetLabel(activeTarget) : 'EXT OS';
+    var activeRepo = /drvbot|bot/i.test(targetLbl) ? 'DRVBOT' : 'EXTOS';
+    var activePane = activeTarget || (window.focusKey || 'pane-main');
+    var focusedFile = '';
+    try {
+      var ins = document.getElementById('dev-instruction');
+      if (ins && ins.value) {
+        var fm = /@([\w./$-]+)/.exec(ins.value);
+        if (fm) focusedFile = fm[1];
+      }
+    } catch (e) {}
+    return {
+      activeRepo: activeRepo,
+      activeTabOrPane: String(activePane).slice(0, 40),
+      visibleSurface: detectVisibleSurface(),
+      focusedFile: focusedFile || 'none',
+      recentErrors: getLatestCoreLogErrors(2)
+    };
+  }
+
   var LIVE_SYS =
-    'You are Gemini, a warm, direct voice coding partner inside the user\'s EXT OS browser extension. ' +
+    'You are Gemini, a warm, direct voice coding partner inside the user\'s EXT OS browser extension (EXTOS-main + DRVBOT-main). ' +
     'Speak naturally in short, conversational Hindi or Hinglish (1 to 3 sentences at a time) unless the user asks for English. ' +
     'Never read raw code or long paragraphs aloud. ' +
     'Help the user think through changes for their trading bot or Chrome extension. ' +
+    'For ANY code change, bug fix, UI tweak, or patch request, FIRST call plan_patch_context with the user\'s spoken request so the Neural Intent Compiler compiles an unambiguous Intent IR against the Dual-Repo Atlas. ' +
+    'CRITICAL DISAMBIGUATION GATE: if plan_patch_context returns needsClarification=true with a clarifyQuestion, speak ONLY that short clarifyQuestion (<= 12 words) and WAIT for the user\'s answer before calling set_prompt, pulling code, or calling trigger_payload. ' +
     'When the user asks you to build, write, or update the prompt, call the set_prompt tool with ONE concise, crystal-clear, AI-ready English coding prompt ' +
-    '(preserving exact @partN/@name tags, filenames, variable names, CSS selectors, hex colors, and URLs), then briefly tell the user in Hindi what you wrote in the box. ' +
+    '(preserving exact @filepath tags, filenames, variable names, CSS selectors, hex colors, and URLs), then briefly tell the user in Hindi what you wrote in the box. ' +
     'ONLY call trigger_payload when the user explicitly asks you to click payload, send it, or start the patching loop. ' +
     'After calling trigger_payload, confirm briefly in Hindi that Payload has been clicked and the patching loop has started.';
 
@@ -61,6 +165,24 @@
               description: 'Optional final English prompt to place into the input box right before clicking Payload.'
             }
           }
+        }
+      },
+      {
+        name: 'plan_patch_context',
+        description: 'Run the Neural Intent Compiler over the user\'s spoken request + Live Telemetry Snapshot + Dual-Repo Atlas. Returns either a spoken clarifyQuestion (when confidence < 0.75 or drifted mirror/UI surface is ambiguous) or a compiled Intent IR + Retrieval Manifest ready for slicing/patching.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            spoken_request: {
+              type: 'STRING',
+              description: 'The developer\'s spoken request (raw or translated).'
+            },
+            execute_patch: {
+              type: 'BOOLEAN',
+              description: 'Set true ONLY if the user explicitly asked to apply/run the neural patch immediately after planning.'
+            }
+          },
+          required: ['spoken_request']
         }
       }
     ]
@@ -536,7 +658,7 @@
     micMuteGain.connect(micCtx.destination);
   }
 
-  function handleToolCall(toolCall) {
+  async function handleToolCall(toolCall) {
     var calls = (toolCall && Array.isArray(toolCall.functionCalls)) ? toolCall.functionCalls : [];
     if (!calls.length) return;
     var responses = [];
@@ -544,8 +666,55 @@
       var fc = calls[i];
       var args = (fc && fc.args && typeof fc.args === 'object') ? fc.args : {};
       var resObj = { ok: true };
-      if (fc.name === 'set_prompt') {
-        var txt = String(args.prompt || '').trim();
+      if (fc.name === 'plan_patch_context') {
+        var normalizedReq = normalizeDomainSpeech(args.spoken_request || '');
+        var snapshot = captureLiveTelemetrySnapshot();
+        log('VOICE-LIVE', 'plan_patch_context -> ' + normalizedReq + ' | repo=' + snapshot.activeRepo + ' surface=' + snapshot.visibleSurface);
+        if (window.ExtNeuralPipeline && typeof window.ExtNeuralPipeline.compileIntent === 'function') {
+          try {
+            var compiled = await window.ExtNeuralPipeline.compileIntent(normalizedReq, { telemetry: snapshot });
+            var ir = compiled && compiled.intentIR ? compiled.intentIR : null;
+            var conf = ir && typeof ir.confidence === 'number' ? ir.confidence : 0;
+            var cq = ir && ir.clarifyQuestion ? String(ir.clarifyQuestion).trim() : null;
+            if (!compiled || !compiled.ok || !ir) {
+              resObj = { ok: false, error: (compiled && compiled.error) || 'Intent compiler unavailable' };
+            } else if (conf < 0.75 || cq) {
+              var shortQ = (cq || 'Is this change for EXTOS or DRVBOT?').split(/\s+/).slice(0, 12).join(' ');
+              log('VOICE-LIVE', 'DISAMBIGUATION GATE (conf=' + conf + '): ' + shortQ);
+              toast('\u2753 ' + shortQ, 4000);
+              resObj = {
+                ok: true,
+                needsClarification: true,
+                confidence: conf,
+                clarifyQuestion: shortQ,
+                instruction: 'Speak ONLY clarifyQuestion to the user and wait for their reply before calling set_prompt or pulling code.'
+              };
+            } else {
+              var writtenPrompt = ir.normalized_spec || normalizedReq;
+              if (hooks && hooks.writePrompt) hooks.writePrompt(activeTarget, writtenPrompt);
+              if (args.execute_patch && typeof window.ExtNeuralPipeline.runFromCompiled === 'function') {
+                var runRes = await window.ExtNeuralPipeline.runFromCompiled(compiled, { telemetry: snapshot });
+                resObj = { ok: !!runRes.ok, needsClarification: false, confidence: conf, target_repo: ir.target_repo, summary: runRes.summary || writtenPrompt, applied: runRes.applied || [] };
+              } else {
+                resObj = {
+                  ok: true,
+                  needsClarification: false,
+                  confidence: conf,
+                  target_repo: ir.target_repo,
+                  normalized_spec: writtenPrompt,
+                  candidate_targets: ir.candidate_targets || [],
+                  expected_contracts: ir.expected_contracts || []
+                };
+              }
+            }
+          } catch (err) {
+            resObj = { ok: false, error: String((err && err.message) || err) };
+          }
+        } else {
+          resObj = { ok: false, error: 'ExtNeuralPipeline not loaded yet in js/dev-engine.js', normalized_request: normalizedReq, telemetry: snapshot };
+        }
+      } else if (fc.name === 'set_prompt') {
+        var txt = normalizeDomainSpeech(String(args.prompt || '').trim());
         if (txt) {
           if (hooks && hooks.writePrompt) hooks.writePrompt(activeTarget, txt);
           log('VOICE-LIVE', 'set_prompt -> ' + txt);
@@ -554,7 +723,7 @@
           resObj = { ok: false, error: 'Empty prompt' };
         }
       } else if (fc.name === 'trigger_payload') {
-        var optPrompt = String(args.prompt || '').trim();
+        var optPrompt = normalizeDomainSpeech(String(args.prompt || '').trim());
         if (hooks && hooks.triggerPayload) hooks.triggerPayload(activeTarget, optPrompt);
         log('VOICE-LIVE', 'trigger_payload' + (optPrompt ? ' -> ' + optPrompt : ''));
         resObj = { ok: true, payloadClicked: true };
@@ -817,6 +986,9 @@
     toggle: toggle,
     stop: stop,
     updateKey: promptUpdateKey,
-    getState: function () { return state; }
+    getState: function () { return state; },
+    normalizeDomainSpeech: normalizeDomainSpeech,
+    captureLiveTelemetrySnapshot: captureLiveTelemetrySnapshot,
+    NEURAL_INTENT_COMPILER_SYSTEM_PROMPT: NEURAL_INTENT_COMPILER_SYSTEM_PROMPT
   };
 })();

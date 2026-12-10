@@ -494,3 +494,236 @@ export function importSemanticState(state) {
         geminiCache.clear();
     }
 }
+
+// =========================================================================
+// Stage 2/3: Domain Phonetic Normalizer & Hybrid Multi-Aspect RRF Retriever
+// =========================================================================
+const DOMAIN_ALIAS_RULES = [
+    [/\b(?:drive\s*bot|deriv\s*bot|d\s*r\s*v\s*bot|dr\s*bot)\b/gi, 'DRVBOT'],
+    [/\b(?:ex\s*tos|ext\s*os|x\s*tos|ex\s*t\s*o\s*s)\b/gi, 'EXTOS'],
+    [/\b(?:pair\s*sink|pair\s*sync|pairs?\s*ink)\b/gi, 'content-pair-sync.js'],
+    [/\b(?:pocket\s*option|p\.?o\.?\s*bridge|p\.?o\.?\s*auth)\b/gi, 'content-po-*'],
+    [/\b(?:dev\s*patch|deaf\s*patch|depth\s*patch)\b/gi, 'devpatch.js'],
+    [/\b(?:layout\s*tiling|tile\s*layout|split\s*tile|tiling)\b/gi, 'layout-tiling.js'],
+    [/\b(?:browser\s*bars?|address\s*bar|omni\s*box)\b/gi, 'browser-bars.js'],
+    [/\b(?:control\s*bar|range\s*pill|trade\s*pill)\b/gi, 'control-bar.js'],
+    [/\b(?:site\s*manager|apps?\s*grid|hive\s*grid)\b/gi, 'site-manager.js'],
+    [/\b(?:dev\s*engine|patch\s*engine)\b/gi, 'dev-engine.js'],
+    [/\b(?:dev\s*ui|dev\s*bar)\b/gi, 'dev-ui.js'],
+    [/\b(?:bot\s*sync|bot\s*sink)\b/gi, 'bot-sync.js'],
+    [/\b(?:core\s*log|event\s*log)\b/gi, 'core-log.js'],
+    [/\b(?:http\s*routes?|api\s*routes?)\b/gi, 'http-routes.js'],
+    [/\b(?:ws\s*bridge|web\s*socket\s*bridge)\b/gi, 'ws-bridge.js'],
+    [/\b(?:context\s*graph|repo\s*atlas)\b/gi, 'context-graph.js']
+];
+
+export function normalizeDomainSpeech(raw) {
+    let s = String(raw || '').trim();
+    if (!s) return '';
+    for (let i = 0; i < DOMAIN_ALIAS_RULES.length; i++) {
+        s = s.replace(DOMAIN_ALIAS_RULES[i][0], DOMAIN_ALIAS_RULES[i][1]);
+    }
+    return s.replace(/\s+/g, ' ').trim();
+}
+
+export async function embedText(text) {
+    const clean = String(text || '').trim();
+    if (!clean) return null;
+    try {
+        if (!modelReady) await initIntentModel();
+        return await embed(clean);
+    } catch (e) {
+        return null;
+    }
+}
+
+const RRF_K = 60;
+const MONOLITH_BYTES = 10 * 1024;
+const fileEmbedCache = new Map();
+
+function tokenizeQuery(q) {
+    return String(q || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9_/#.:-]+/g, ' ')
+        .split(/\s+/)
+        .filter(tok => tok.length >= 2);
+}
+
+function scoreLexicalCard(card, tokens) {
+    if (!tokens.length) return 0;
+    const pathLo = String(card.path || '').toLowerCase();
+    const roleLo = String(card.role || '').toLowerCase();
+    const symsLo = (Array.isArray(card.symbols) ? card.symbols : []).map(s => String(s || '').toLowerCase());
+    let score = 0;
+    for (const tok of tokens) {
+        if (pathLo === tok || pathLo.endsWith('/' + tok)) score += 16;
+        else if (pathLo.indexOf(tok) >= 0) score += 7;
+        for (const sym of symsLo) {
+            if (sym === tok) { score += 14; break; }
+            if (sym.indexOf(tok) >= 0) { score += 5; break; }
+        }
+        if (roleLo.indexOf(tok) >= 0) score += 3;
+    }
+    return score;
+}
+
+/**
+ * Hybrid Multi-Aspect Reciprocal Rank Fusion (RRF):
+ * Combines 4 orthogonal Intent IR queries (semantic MiniLM cosine + lexical/symbol match),
+ * 1-hop Contract Graph neighbor boosting, and Intent Compiler candidate_targets using
+ * RRF score = sum(1 / (60 + rank_i)).
+ * Flags monoliths (> 10 KB) without explicit symbols with `needsPreview: true`.
+ */
+export async function rankTargetsRRF(intentIR, atlasData, opts = {}) {
+    const files = (atlasData && Array.isArray(atlasData.files)) ? atlasData.files : [];
+    if (!files.length) return [];
+
+    const targetRepo = String((intentIR && intentIR.target_repo) || 'BOTH').toUpperCase();
+    const filteredFiles = files.filter(f => {
+        if (targetRepo === 'EXTOS' || targetRepo === 'DRVBOT') return f.repo === targetRepo;
+        return true;
+    });
+    const pool = filteredFiles.length ? filteredFiles : files;
+
+    const maq = (intentIR && intentIR.multi_aspect_queries) || {};
+    const aspectQueries = [
+        maq.ui_dom_query,
+        maq.bridge_contract_query,
+        maq.symbol_logic_query,
+        maq.error_symptom_query
+    ].map(q => String(q || '').trim()).filter(Boolean);
+
+    if (!aspectQueries.length && intentIR && intentIR.normalized_spec) {
+        aspectQueries.push(String(intentIR.normalized_spec));
+    }
+
+    const rrfScores = new Map();
+    const addRrfList = (orderedKeys, weight = 1.0) => {
+        for (let r = 0; r < orderedKeys.length; r++) {
+            const k = orderedKeys[r];
+            rrfScores.set(k, (rrfScores.get(k) || 0) + weight * (1 / (RRF_K + r + 1)));
+        }
+    };
+
+    // 1. Lexical + Symbol ranking per aspect query
+    for (const q of aspectQueries) {
+        const toks = tokenizeQuery(q);
+        const scored = pool
+            .map(f => ({ key: `${f.repo}:${f.path}`, s: scoreLexicalCard(f, toks) }))
+            .filter(x => x.s > 0)
+            .sort((a, b) => b.s - a.s);
+        if (scored.length) addRrfList(scored.map(x => x.key), 1.0);
+    }
+
+    // 2. Local MiniLM Semantic Embedding ranking per aspect query (when WASM model is ready)
+    const useEmbeddings = opts.useEmbeddings !== false && modelReady;
+    if (useEmbeddings && aspectQueries.length) {
+        const cardVecs = [];
+        for (const f of pool) {
+            const key = `${f.repo}:${f.path}`;
+            const sig = `${key}|${f.bytes}|${f.role}|${(f.symbols || []).slice(0, 12).join(',')}`;
+            let vec = fileEmbedCache.get(sig);
+            if (!vec) {
+                vec = await embedText(`${f.repo} ${f.path} ${f.role} ${(f.symbols || []).slice(0, 12).join(' ')}`);
+                if (vec) {
+                    if (fileEmbedCache.size > 400) fileEmbedCache.clear();
+                    fileEmbedCache.set(sig, vec);
+                }
+            }
+            if (vec) cardVecs.push({ key, vec });
+        }
+        if (cardVecs.length) {
+            for (const q of aspectQueries) {
+                const qVec = await embedText(q);
+                if (!qVec) continue;
+                const ranked = cardVecs
+                    .map(cv => ({ key: cv.key, s: cosineSim(qVec, cv.vec) }))
+                    .sort((a, b) => b.s - a.s)
+                    .slice(0, 20);
+                addRrfList(ranked.map(x => x.key), 1.0);
+            }
+        }
+    }
+
+    // 3. Intent Compiler candidate_targets boost
+    const candidateMap = new Map();
+    const candidates = (intentIR && Array.isArray(intentIR.candidate_targets)) ? intentIR.candidate_targets : [];
+    const candKeys = [];
+    for (const c of candidates) {
+        if (!c || !c.file) continue;
+        const r = String(c.repo || (targetRepo === 'DRVBOT' ? 'DRVBOT' : 'EXTOS')).toUpperCase();
+        const k = `${r}:${String(c.file).replace(/\\/g, '/').replace(/^\.?\//, '')}`;
+        candidateMap.set(k, c);
+        candKeys.push(k);
+    }
+    if (candKeys.length) addRrfList(candKeys, 1.8);
+
+    // 4. 1-hop Contract Graph neighbor boosting
+    const contracts = (atlasData && atlasData.contracts) || null;
+    const expectedContracts = (intentIR && Array.isArray(intentIR.expected_contracts)) ? intentIR.expected_contracts : [];
+    if (contracts) {
+        const neighborHits = new Map();
+        const bump = (ref, w) => {
+            if (!ref || !ref.repo || !ref.file) return;
+            const k = `${ref.repo}:${ref.file}`;
+            neighborHits.set(k, (neighborHits.get(k) || 0) + w);
+        };
+        for (const ec of expectedContracts) {
+            const s = String(ec || '').trim();
+            if (s.startsWith('http:') && contracts.http && contracts.http[s.slice(5)]) {
+                const e = contracts.http[s.slice(5)];
+                (e.definedIn || []).concat(e.calledBy || []).forEach(r => bump(r, 3));
+            } else if (s.startsWith('msg:') && contracts.msg && contracts.msg[s.slice(4)]) {
+                const e = contracts.msg[s.slice(4)];
+                (e.emitters || []).concat(e.listeners || []).forEach(r => bump(r, 3));
+            } else if (s.startsWith('dom:') && contracts.dom && contracts.dom[s.slice(4)]) {
+                const e = contracts.dom[s.slice(4)];
+                (e.html || []).concat(e.css || [], e.js || []).forEach(r => bump(r, 2));
+            } else if (s.startsWith('state:') && contracts.state && contracts.state[s.slice(6)]) {
+                const e = contracts.state[s.slice(6)];
+                (e.writers || []).concat(e.readers || []).forEach(r => bump(r, 2));
+            }
+        }
+        const sortedNeighbors = Array.from(neighborHits.entries())
+            .sort((a, b) => b[1] - a[1])
+            .map(x => x[0]);
+        if (sortedNeighbors.length) addRrfList(sortedNeighbors, 1.25);
+    }
+
+    const cardByKey = new Map(pool.map(f => [`${f.repo}:${f.path}`, f]));
+    const limit = Number(opts.limit) > 0 ? Number(opts.limit) : 10;
+
+    return Array.from(rrfScores.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, limit)
+        .map(([key, score]) => {
+            const card = cardByKey.get(key);
+            const cand = candidateMap.get(key);
+            const [repo, ...rest] = key.split(':');
+            const file = rest.join(':');
+            const bytes = card ? card.bytes : 0;
+            const syms = cand && Array.isArray(cand.symbols) ? cand.symbols.filter(Boolean) : [];
+            const isMonolith = bytes > MONOLITH_BYTES;
+            return {
+                repo,
+                file,
+                score: Number(score.toFixed(6)),
+                bytes,
+                mirrorStatus: card ? card.mirrorStatus : 'UNKNOWN',
+                symbols: syms,
+                role: (cand && cand.role) || 'edit',
+                mode: (cand && cand.mode) || (isMonolith ? (syms.length ? 'slice' : 'preview') : 'full'),
+                needsPreview: isMonolith && syms.length === 0
+            };
+        });
+}
+
+if (typeof window !== 'undefined') {
+    window.ExtIntentEmbed = Object.assign(window.ExtIntentEmbed || {}, {
+        initIntentModel,
+        embedText,
+        rankTargetsRRF,
+        normalizeDomainSpeech,
+        getEngineInfo
+    });
+}

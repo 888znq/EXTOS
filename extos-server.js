@@ -11,6 +11,8 @@ try { require("./config"); } catch (e) { if (e.code !== "MODULE_NOT_FOUND") thro
 try { require("./devpatch").attach(http); } catch (e) { console.error("[EXTOS-DEVPATCH] skipped:", e.message); }
 
 const { createWsBridge } = require("./src/ws-bridge");
+let contextGraphMod = null;
+try { contextGraphMod = require("./context-graph"); } catch (e) { contextGraphMod = null; }
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = path.resolve(__dirname);
@@ -34,7 +36,7 @@ const MIME = {
   ".txt": "text/plain; charset=utf-8"
 };
 
-const BLOCKED_RE = /(^|\/)(\.git|\.github|\.devpatch|\.env|config\.js|extos-server\.js|server\.js|supervisor\.js|devpatch\.js|autotrade\.js|settings\.js|package(-lock)?\.json)$/i;
+const BLOCKED_RE = /(^|\/)(\.git|\.github|\.devpatch|\.env|config\.js|extos-server\.js|server\.js|supervisor\.js|devpatch\.js|context-graph\.js|autotrade\.js|settings\.js|package(-lock)?\.json)$/i;
 
 function log(type, msg) {
   console.log(`[${new Date().toISOString()}] [EXTOS:${type}] ${msg}`);
@@ -53,7 +55,7 @@ function readJsonBody(req) {
     let data = "";
     req.on("data", chunk => {
       data += chunk;
-      if (data.length > 65536) { reject(new Error("Body too large")); req.destroy(); }
+      if (data.length > 524288) { reject(new Error("Body too large")); req.destroy(); }
     });
     req.on("end", () => {
       if (!data.trim()) { resolve({}); return; }
@@ -124,7 +126,7 @@ const server = http.createServer(async (req, res) => {
 
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Key, X-Bridge-Secret");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Key, X-Bridge-Secret, x-dev-secret");
   if (req.method === "OPTIONS") { res.writeHead(204); res.end(); return; }
 
   if (pathname === "/ping") {
@@ -135,6 +137,27 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname === "/bridge/status" || pathname === "/health") {
     return sendJson(res, 200, bridge ? bridge.getStatus() : { ok: true, bootId: BOOT_ID, connected: 0 });
+  }
+
+  // Fallback local Context Graph API endpoints (active even if DEV_PATCH=0)
+  if (pathname === "/api/context-atlas" || pathname === "/api/context-preview" || pathname === "/api/context-slice" || pathname === "/api/context-grep") {
+    if (!contextGraphMod) return sendJson(res, 503, { ok: false, error: "context-graph.js unavailable" });
+    try {
+      const cg = contextGraphMod.getContextGraph({ root: ROOT });
+      if (pathname === "/api/context-atlas" && req.method === "GET") {
+        cg.build(u.searchParams.get("refresh") === "1");
+        return sendJson(res, 200, cg.getAtlas());
+      }
+      if (req.method === "POST") {
+        const body = await readJsonBody(req);
+        if (pathname === "/api/context-preview") return sendJson(res, 200, cg.getPreview(body.targets || body.files || []));
+        if (pathname === "/api/context-slice") return sendJson(res, 200, cg.getSliceBundle(body));
+        if (pathname === "/api/context-grep") return sendJson(res, 200, cg.grepRepos(body));
+      }
+      return sendJson(res, 405, { ok: false, error: "Method not allowed" });
+    } catch (e) {
+      return sendJson(res, 500, { ok: false, error: String((e && e.message) || e) });
+    }
   }
 
   if (req.method === "POST" && pathname === "/bridge/dispatch") {
