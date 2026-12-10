@@ -106,8 +106,13 @@
 
   // Dynamic ~100-token Live Telemetry Snapshot (injected ONLY in dynamic user turn, NEVER in systemInstruction)
   function captureLiveTelemetrySnapshot() {
-    var targetLbl = hooks && hooks.getTargetLabel ? hooks.getTargetLabel(activeTarget) : 'EXT OS';
-    var activeRepo = /drvbot|bot/i.test(targetLbl) ? 'DRVBOT' : 'EXTOS';
+    var targetLbl = hooks && hooks.getTargetLabel ? hooks.getTargetLabel(activeTarget) : '';
+    var activeRepo = 'AMBIGUOUS (EXTOS dual-repo shell — hosts both EXTOS & DRVBOT)';
+    if (activeTarget === '__drvbot__' || (activeTarget && /drvbot|bot/i.test(targetLbl))) {
+      activeRepo = 'DRVBOT';
+    } else if (activeTarget && /ext/i.test(targetLbl)) {
+      activeRepo = 'EXTOS';
+    }
     var activePane = activeTarget || (window.focusKey || 'pane-main');
     var focusedFile = '';
     try {

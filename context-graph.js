@@ -1455,7 +1455,7 @@ class ContextGraph {
       if (rendered.mode !== 'preview') {
         const rec = this.files[rendered.repo + ':' + rendered.file];
         const pv = rec ? this._renderSingleFileSlice(rec, [], 'preview', []) : null;
-        if (pv && (priority === 'P0' || usedTokens + pv.estimatedTokens <= tokenBudget)) {
+        if (pv && (usedTokens + pv.estimatedTokens <= tokenBudget || (priority === 'P0' && included.length === 0))) {
           pv.priority = priority;
           pv.reasons = reasonList || [];
           usedTokens += pv.estimatedTokens;

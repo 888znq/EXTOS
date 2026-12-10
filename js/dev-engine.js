@@ -1735,9 +1735,9 @@
 
   function getNeuralModel() {
     try {
-      return (localStorage.getItem('split-view:neural-model') || 'gemini-2.5-flash').trim();
+      return (localStorage.getItem('split-view:neural-model') || 'gemini-3.5-flash-lite').trim();
     } catch (e) {
-      return 'gemini-2.5-flash';
+      return 'gemini-3.5-flash-lite';
     }
   }
 
@@ -2070,23 +2070,43 @@
       if (drvTargets.length) reqs.push(postJsonTo(cachedDrvbotBase, endpoint, Object.assign({}, body, { targets: drvTargets, tokenBudget: splitBudget })));
       if (!reqs.length) return { ok: true, estimatedTokens: 0, tokenBudget: budget, withinBudget: true, slices: [], autoCompletedContracts: [], bundleText: '' };
       var resList = await Promise.all(reqs);
-      var slices = [], contracts = [], texts = [], tok = 0;
+      var rawSlices = [], contracts = [];
       resList.forEach(function (r) {
         if (!r || !r.ok) return;
-        tok += Number(r.estimatedTokens || 0);
-        if (Array.isArray(r.slices)) slices = slices.concat(r.slices);
+        if (Array.isArray(r.slices)) rawSlices = rawSlices.concat(r.slices);
         if (Array.isArray(r.autoCompletedContracts)) contracts = contracts.concat(r.autoCompletedContracts);
-        if (r.bundleText) texts.push(r.bundleText);
       });
+      var prioRank = { P0: 0, P1: 1, P2: 2, P3: 3 };
+      rawSlices.sort(function (a, b) {
+        var pa = prioRank[a && a.priority] != null ? prioRank[a.priority] : 9;
+        var pb = prioRank[b && b.priority] != null ? prioRank[b.priority] : 9;
+        return pa - pb;
+      });
+      var keptSlices = [], droppedSlices = [], tok = 0;
+      for (var si = 0; si < rawSlices.length; si++) {
+        var sl = rawSlices[si];
+        var st = Number((sl && sl.estimatedTokens) || 0);
+        if (keptSlices.length === 0 || tok + st <= budget) {
+          keptSlices.push(sl);
+          tok += st;
+        } else {
+          droppedSlices.push({ repo: sl.repo, file: sl.file, priority: sl.priority, estimatedTokens: st });
+        }
+      }
+      var mergedText = keptSlices.map(function (it) {
+        var meta = '[' + it.priority + (it.reasons && it.reasons.length ? ' | ' + it.reasons.slice(0, 4).join(', ') : '') + ']';
+        return meta + '\n' + (it.text || '');
+      }).join('\n\n');
       return {
         ok: true,
         remoteMerged: true,
         estimatedTokens: tok,
         tokenBudget: budget,
         withinBudget: tok <= budget,
+        droppedCount: droppedSlices.length,
         autoCompletedContracts: contracts.filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(),
-        slices: slices,
-        bundleText: texts.join('\n\n')
+        slices: keptSlices,
+        bundleText: mergedText
       };
     }
 
@@ -2334,6 +2354,26 @@
 
     var res = await callGeminiCached('COMPILER', staticSystemPrefix, dynamicUserTurn, COMPILER_RESPONSE_SCHEMA);
     var ir = res.json;
+
+    // Deterministic Drifted-Mirror Disambiguation Safety Guard:
+    // If any candidate target is a code-drifted mirror AND speech did not name EXTOS or DRVBOT explicitly, force clarification.
+    var driftedList = (atlas && atlas.mirrorReport && Array.isArray(atlas.mirrorReport.codeDrifted))
+      ? atlas.mirrorReport.codeDrifted
+      : ['devpatch.js', 'server.js', 'settings.js', 'public/js/chart.js', 'public/js/control-bar.js', 'public/css/app.css'];
+    var explicitRepoInSpeech = /\b(extos|drvbot|both\s+repos?|chrome\s+extension|trading\s+bot)\b/i.test(normalizedSpeech);
+    var explicitDeicticWithLockedPane = /\b(this|here|current)\b/i.test(normalizedSpeech) && (telemetry.activeRepo === 'EXTOS' || telemetry.activeRepo === 'DRVBOT');
+    if (!explicitRepoInSpeech && !explicitDeicticWithLockedPane && Array.isArray(ir.candidate_targets)) {
+      var driftedHit = ir.candidate_targets.find(function (t) {
+        var f = String((t && t.file) || '').replace(/\\/g, '/').replace(/^\.?\//, '');
+        return driftedList.indexOf(f) >= 0;
+      });
+      if (driftedHit && (ir.confidence >= 0.75 || !ir.clarifyQuestion)) {
+        ir.target_repo = 'AMBIGUOUS';
+        ir.confidence = Math.min(Number(ir.confidence) || 0.5, 0.55);
+        ir.clarifyQuestion = 'Should I edit ' + driftedHit.file.split('/').pop() + ' in EXTOS or DRVBOT?';
+      }
+    }
+
     devLog('NEURAL', 'Compiled Intent IR: target=' + ir.target_repo + ' conf=' + ir.confidence + ' targets=' + ((ir.candidate_targets || []).length));
     return { ok: true, intentIR: ir, atlas: atlas, usage: res.usage, telemetry: telemetry };
   }
