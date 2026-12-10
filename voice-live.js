@@ -695,7 +695,43 @@
                 instruction: 'Speak ONLY clarifyQuestion to the user and wait for their reply before calling set_prompt or pulling code.'
               };
             } else {
-              var writtenPrompt = ir.normalized_spec || normalizedReq;
+              // Auto-align Voice Live target pill (EXT vs BOT) with compiled target_repo when unambiguous
+              var targetRepo = String(ir.target_repo || '').toUpperCase();
+              if (hooks && hooks.toggleTarget && hooks.getTargetLabel && (targetRepo === 'EXTOS' || targetRepo === 'DRVBOT')) {
+                var curLbl = String(hooks.getTargetLabel(activeTarget) || '');
+                var curIsBot = /bot|drv/i.test(curLbl);
+                var wantBot = targetRepo === 'DRVBOT';
+                if (curIsBot !== wantBot) {
+                  var switched = hooks.toggleTarget(activeTarget);
+                  if (switched !== activeTarget) {
+                    if (activeTarget && hooks.sendPaneState) hooks.sendPaneState(activeTarget, 'idle');
+                    activeTarget = switched;
+                    if (activeTarget && hooks.sendPaneState) hooks.sendPaneState(activeTarget, state);
+                    paintHud();
+                  }
+                }
+              }
+
+              // Attach verified @filepath tags so direct Payload / BotRepo picks the exact minimum-complete files
+              var fileTagList = [];
+              (Array.isArray(ir.candidate_targets) ? ir.candidate_targets : []).forEach(function (ct) {
+                if (!ct || !ct.file) return;
+                if (targetRepo === 'EXTOS' || targetRepo === 'DRVBOT') {
+                  if (ct.repo && String(ct.repo).toUpperCase() !== targetRepo) return;
+                }
+                var tag = '@' + String(ct.file).replace(/\\/g, '/').replace(/^\.?\//, '');
+                if (fileTagList.indexOf(tag) < 0 && fileTagList.length < 5) fileTagList.push(tag);
+              });
+
+              var baseSpec = ir.normalized_spec || normalizedReq;
+              var writtenPrompt = fileTagList.length
+                ? (baseSpec + ' ' + fileTagList.join(' ')).trim()
+                : baseSpec;
+
+              try {
+                window.__lastCompiledIntent = { ir: ir, atlas: compiled.atlas, prompt: writtenPrompt, ts: Date.now() };
+              } catch (eStore) {}
+
               if (hooks && hooks.writePrompt) hooks.writePrompt(activeTarget, writtenPrompt);
               if (args.execute_patch && typeof window.ExtNeuralPipeline.runFromCompiled === 'function') {
                 var runRes = await window.ExtNeuralPipeline.runFromCompiled(compiled, { telemetry: snapshot });
@@ -706,14 +742,22 @@
                   needsClarification: false,
                   confidence: conf,
                   target_repo: ir.target_repo,
-                  normalized_spec: writtenPrompt,
+                  prompt_written_to_box: writtenPrompt,
+                  tagged_files: fileTagList,
                   candidate_targets: ir.candidate_targets || [],
                   expected_contracts: ir.expected_contracts || []
                 };
               }
             }
           } catch (err) {
-            resObj = { ok: false, error: String((err && err.message) || err) };
+            resObj = {
+              ok: false,
+              fallbackAllowed: true,
+              normalized_request: normalizedReq,
+              telemetry: snapshot,
+              error: String((err && err.message) || err),
+              instruction: 'Compiler backend temporarily busy; you may call set_prompt directly with a clean English coding prompt.'
+            };
           }
         } else {
           resObj = { ok: false, error: 'ExtNeuralPipeline not loaded yet in js/dev-engine.js', normalized_request: normalizedReq, telemetry: snapshot };

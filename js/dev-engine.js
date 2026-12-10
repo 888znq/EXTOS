@@ -2136,13 +2136,23 @@
    * - Identical model, temperature=0, and responseSchema across turns to maximize prefix cache hits.
    * - Logs usageMetadata.cachedContentTokenCount and promptTokenCount into js/core-log.js (`devLog('CACHE', ...)`).
    */
+  var NEURAL_FALLBACK_MODELS = [
+    'gemini-3.5-flash-lite',
+    'gemini-3.8-flash',
+    'gemini-4-flash',
+    'gemini-flash-lite-latest',
+    'gemini-flash-latest'
+  ];
+
   async function callGeminiCached(stageLabel, staticSystemPrefix, dynamicUserTurn, responseSchema) {
     var key = await resolveGeminiKey();
     if (!key) throw new Error('Gemini API key missing (Shift+click mic to set key)');
-    var model = getNeuralModel();
-    var endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+    var primary = getNeuralModel();
+    var chain = [primary].concat(NEURAL_FALLBACK_MODELS).filter(function (m, i, arr) {
+      return m && arr.indexOf(m) === i;
+    });
 
-    var body = {
+    var payloadStr = JSON.stringify({
       systemInstruction: {
         parts: [{ text: staticSystemPrefix }]
       },
@@ -2157,19 +2167,56 @@
         responseMimeType: 'application/json',
         responseSchema: responseSchema
       }
-    };
-
-    var res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify(body)
     });
-    if (!res.ok) {
-      var errTxt = '';
-      try { errTxt = await res.text(); } catch (e) {}
-      throw new Error(stageLabel + ' Gemini HTTP ' + res.status + ': ' + errTxt.slice(0, 240));
+
+    var data = null;
+    var usedModel = primary;
+    var lastErr = null;
+
+    for (var mi = 0; mi < chain.length && !data; mi++) {
+      var model = chain[mi];
+      var endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+      // Retry primary once after 1.2s on 503/429 to preserve implicit prefix cache affinity before falling back
+      var maxAttempts = mi === 0 ? 2 : 1;
+
+      for (var attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          var res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+            body: payloadStr
+          });
+          if (res.ok) {
+            data = await res.json();
+            usedModel = model;
+            break;
+          }
+          var errTxt = '';
+          try { errTxt = await res.text(); } catch (e) {}
+          lastErr = new Error(stageLabel + ' Gemini [' + model + '] HTTP ' + res.status + ': ' + errTxt.slice(0, 220));
+          if (res.status === 503 || res.status === 429) {
+            try { devLog('NEURAL', stageLabel + ' [' + model + '] HTTP ' + res.status + (attempt + 1 < maxAttempts ? ' — retrying in 1.2s' : ' — trying fallback model')); } catch (eLog) {}
+            if (attempt + 1 < maxAttempts) {
+              await new Promise(function (r) { setTimeout(r, 1200); });
+              continue;
+            }
+            break; // try next fallback model
+          }
+          if (res.status === 404) {
+            break; // retired/unavailable model -> try next fallback
+          }
+          throw lastErr; // 400/401/403 -> fail fast
+        } catch (netErr) {
+          lastErr = netErr;
+          if (/HTTP (400|401|403)/.test(String(netErr && netErr.message))) throw netErr;
+          if (attempt + 1 < maxAttempts) {
+            await new Promise(function (r) { setTimeout(r, 1000); });
+          }
+        }
+      }
     }
-    var data = await res.json();
+
+    if (!data) throw (lastErr || new Error(stageLabel + ' Gemini unavailable across fallback chain'));
 
     // Log Gemini Implicit Context Cache telemetry to js/core-log.js
     var usage = data && data.usageMetadata ? data.usageMetadata : {};
@@ -2180,7 +2227,7 @@
     try {
       devLog(
         'CACHE',
-        stageLabel + ' [' + model + '] cachedTokens=' + cachedTok +
+        stageLabel + ' [' + usedModel + '] cachedTokens=' + cachedTok +
         ' / promptTokens=' + promptTok + ' (' + hitPct + '% cache hit) | outTokens=' + outTok
       );
     } catch (e2) {}
@@ -2193,7 +2240,8 @@
     var cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
     return {
       json: JSON.parse(cleaned),
-      usage: { promptTokenCount: promptTok, cachedContentTokenCount: cachedTok, candidatesTokenCount: outTok, hitPct: hitPct }
+      model: usedModel,
+      usage: { model: usedModel, promptTokenCount: promptTok, cachedContentTokenCount: cachedTok, candidatesTokenCount: outTok, hitPct: hitPct }
     };
   }
 
