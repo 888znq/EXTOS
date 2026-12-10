@@ -18,7 +18,7 @@
   var TOK_FILE_OPEN = '==== FILE: ';
   var TOK_FILE_CLOSE = ' ====';
 
-  var TEXT_EXT = /\.(js|mjs|cjs|ts|html|htm|css|json|md|txt|yml|yaml|svg)$/i;
+  var TEXT_EXT = /\.(js|mjs|cjs|ts|tsx|jsx|html|htm|css|json|md|txt|yml|yaml|svg|xml|gradle|kt|java|py|sh|ps1)$/i;
   var SKIP_PATH = /(^|\/)(node_modules|\.git|dist|build|backups|pull_backups|_to_delete|\.devpatch)\/|package-lock\.json$/i;
   var PROTECTED_RE = /^(devpatch\.js|supervisor\.js|public\/dev\.html|package-lock\.json|config\.js)$/i;
 
@@ -735,36 +735,18 @@
     }
 
     var ws = await syncRepo(rec.id, false);
+    if (window.NeuralContext && typeof window.NeuralContext.buildAtlas === 'function') {
+      return window.NeuralContext.buildAtlas(rec, ws, listRepos());
+    }
     var paths = Object.keys(ws).filter(function (p) { return !PROTECTED_RE.test(p); }).sort();
-    var regSummary = listRepos().map(function (x) { return x.name + '(' + x.kind + ')'; }).join(', ');
-    var lines = [
-      '=== UNIVERSAL REPO STATIC ATLAS ===',
-      'ACTIVE_REPO: ' + rec.name + ' (' + rec.id + ', kind=' + rec.kind + (rec.url ? ', url=' + rec.url : '') + ')',
-      'ALL_REGISTERED_REPOS: ' + regSummary,
-      '',
-      '## REPO: ' + rec.name
-    ];
-    var fileCards = [];
-    paths.forEach(function (p) {
+    var fileCards = paths.map(function (p) {
       var txt = String(ws[p] || '');
-      var bytes = txt.length;
-      var lc = txt.split('\n').length;
-      var syms = extractSymbols(p, txt);
-      var hint = bytes > 10240 ? 'SLICE' : 'FULL';
-      lines.push('[' + rec.name + '] ' + p + ' | ' + (bytes / 1024).toFixed(1) + 'KB (' + lc + 'L, ' + hint + ') | ' + rec.kind.toUpperCase() + (syms.length ? ' | syms: ' + syms.join(', ') : ''));
-      fileCards.push({ repo: rec.name, path: p, bytes: bytes, lines: lc, mirrorStatus: 'UNIQUE', role: rec.kind, symbols: syms });
+      return { repo: rec.name, path: p, bytes: txt.length, lines: txt.split('\n').length, mirrorStatus: 'UNIQUE', role: rec.kind, symbols: extractSymbols(p, txt) };
     });
-    var atlasStr = lines.join('\n');
     return {
-      ok: true,
-      universal: true,
-      selfRepo: rec.name,
-      repoId: rec.id,
-      fileCount: fileCards.length,
-      atlasHash: 'uni-' + rec.id + '-' + paths.length + '-' + atlasStr.length,
-      estimatedTokens: Math.ceil(atlasStr.length / 3.8),
-      atlas: atlasStr,
-      files: fileCards,
+      ok: true, universal: true, selfRepo: rec.name, repoId: rec.id,
+      fileCount: fileCards.length, atlasHash: 'uni-' + rec.id + '-' + paths.length,
+      estimatedTokens: 200, atlas: 'REPO: ' + rec.name, files: fileCards,
       contracts: { http: {}, msg: {}, dom: {}, state: {} }
     };
   }
@@ -845,20 +827,40 @@
     var rec = resolveTarget(repoId);
     var ws = repoFiles[rec.id] || {};
     var allPaths = Object.keys(ws).filter(function (p) { return !PROTECTED_RE.test(p); }).sort();
-    var sel = (Array.isArray(explicitPaths) && explicitPaths.length) ? explicitPaths.slice().sort() : selectFiles(rec.id, instruction);
+    var filteredWs = {};
+    allPaths.forEach(function (fp) { filteredWs[fp] = ws[fp]; });
+    var rawInstr = String(instruction || '');
+    var forceFullIr = /@(?:fullir|resetir)\b/i.test(rawInstr);
+    var cleanInstr = rawInstr.replace(/\s*@(?:fullir|resetir)\b/gi, '').trim();
+    var sel = (Array.isArray(explicitPaths) && explicitPaths.length) ? explicitPaths.slice().sort() : selectFiles(rec.id, cleanInstr);
+    var irText = '';
+    if (window.NeuralContext && typeof window.NeuralContext.compile === 'function') {
+      try {
+        var irRes = window.NeuralContext.compile(rec.id, filteredWs, {
+          kind: rec.kind,
+          selectedFiles: sel,
+          forceFull: forceFullIr,
+          maxChars: 14000
+        });
+        if (irRes && irRes.text) irText = irRes.text + '\n\n';
+      } catch (irErr) {}
+    }
     var blocks = sel.map(function (fp) {
       return TOK_FILE_OPEN + fp + TOK_FILE_CLOSE + '\n' + String(ws[fp] || '');
     });
     var rest = allPaths.filter(function (fp) { return sel.indexOf(fp) < 0; });
     var restNote = rest.length
-      ? '\n\nOTHER FILES IN ' + rec.id + ' (not attached - if needed, reply with ONLY @filepath and NO patch):\n' + rest.map(function (f) { return '@' + f; }).join(' ')
+      ? (irText
+        ? '\n\nOTHER FILES IN ' + rec.id + ' (indexed in @SYMTAB above - if needed, reply ONLY @filepath, e.g. @' + rest[0] + ').'
+        : '\n\nOTHER FILES IN ' + rec.id + ' (not attached - if needed, reply with ONLY @filepath and NO patch):\n' + rest.map(function (f) { return '@' + f; }).join(' '))
       : '';
     return (
       'DIRECT MODULAR FILE MODE (Target Repo: ' + rec.id + ' | Type: ' + rec.kind + ' - NO INDEXING, NO @parts)\n' +
       'The relevant files are attached in full below. Output ONLY ONE fenced code block containing exact Find-and-Replace blocks:\n' +
       TOK_FILE_OPEN + '<path>' + TOK_FILE_CLOSE + '\n<OLD exact context>\n' + TOK_SPLIT + '\n<NEW replacement>\n' +
       'Separate multiple blocks with ' + TOK_BLOCK + ' on its own line. For a new file, leave OLD empty. To delete a file, leave OLD empty and put ' + TOK_DELETE + ' after ' + TOK_SPLIT + '.\n\n' +
-      'REQUEST: ' + instruction + '\n\n' +
+      'REQUEST: ' + cleanInstr + '\n\n' +
+      irText +
       blocks.join('\n\n') + restNote +
       '\n\nIMPORTANT: Immediately after the closing triple-backtick fence of your patch, output only the single line ===END_PATCH=== so the patch applies immediately.'
     );
@@ -1338,6 +1340,749 @@
     if (ev.key === 'split-view:bot-gh-token' || ev.key === 'split-view:gh-token') syncRegistry(true);
     else if (ev.key === LS_REG || ev.key === LS_OVERRIDES) { loadSaved(); refreshAllTargetSelects(); }
   });
+
+  /* EXTOS_NEURAL_IR_MIDDLEWARE_V1 */
+  window.NeuralContext = (function () {
+    var baselines = {};
+    var DEFAULT_MAX_CHARS = 14000;
+    var STALE_MS = 30 * 60 * 1000;
+
+    var KNOWN_MSGS = [
+      'sendToAI', 'aiReply', 'aiFinal', 'aiCode', 'aiError', 'aiStreaming', 'nutsMode',
+      'extVoiceResult', 'extTriggerPayload', 'extVoiceState',
+      'trinityOS_pair', 'trinityOS_dir', 'trinityOS_trade',
+      'splitViewReady', 'splitViewMenu', 'splitViewTap',
+      'voice-scan', 'voice-scan-result', 'voice-act', 'voice-click', 'voice-type', 'voice-scroll',
+      'extos-url-update', 'patch_applied', 'patch_pushed', 'extos_event',
+      'RELOAD_APP', 'GET_ACTIVE_DOWNLOADS', 'DOWNLOAD_UPDATE'
+    ];
+    var DOM_IGNORE = {
+      'utf-8': 1, 'viewport': 1, 'en': 1, 'text': 1, 'button': 1, 'checkbox': 1,
+      'password': 1, 'hidden': 1, 'none': 1, 'auto': 1, 'submit': 1, 'true': 1, 'false': 1
+    };
+    var CALL_IGNORE = {
+      'if': 1, 'for': 1, 'while': 1, 'switch': 1, 'catch': 1, 'return': 1, 'function': 1,
+      'typeof': 1, 'new': 1, 'delete': 1, 'void': 1, 'throw': 1, 'await': 1, 'super': 1,
+      'parseInt': 1, 'parseFloat': 1, 'String': 1, 'Number': 1, 'Boolean': 1, 'Object': 1,
+      'Array': 1, 'RegExp': 1, 'Error': 1, 'Date': 1, 'Math': 1, 'JSON': 1, 'Set': 1, 'Map': 1,
+      'Promise': 1, 'URL': 1, 'console': 1, 'setTimeout': 1, 'setInterval': 1,
+      'clearTimeout': 1, 'clearInterval': 1, 'encodeURIComponent': 1, 'decodeURIComponent': 1
+    };
+
+    function fnv1a(str) {
+      var h = 2166136261;
+      var s = String(str || '');
+      for (var i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = (h + (h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24)) >>> 0;
+      }
+      return ('00000000' + h.toString(16)).slice(-8);
+    }
+
+    function uniqPush(arr, val) {
+      if (val && arr.indexOf(val) < 0) arr.push(val);
+    }
+
+    function computeBraceTimeline(text) {
+      var s = String(text || '');
+      var n = s.length;
+      var lineStart = [0];
+      var lineEnd = [];
+      var depth = 0, i = 0, prev = '';
+      var tplStack = [];
+      function pushLn() { lineEnd.push(depth); lineStart.push(depth); }
+      while (i < n) {
+        var c = s[i], d = s[i + 1];
+        if (c === '\n') { pushLn(); i++; continue; }
+        if (c === '/' && d === '/') { i += 2; while (i < n && s[i] !== '\n') i++; continue; }
+        if (c === '/' && d === '*') {
+          i += 2;
+          while (i < n && !(s[i] === '*' && s[i + 1] === '/')) { if (s[i] === '\n') pushLn(); i++; }
+          i += 2; continue;
+        }
+        if (c === '"' || c === "'") {
+          var q = c; i++;
+          while (i < n && s[i] !== q) {
+            if (s[i] === '\\') { if (s[i + 1] === '\n') pushLn(); i += 2; continue; }
+            if (s[i] === '\n') break;
+            i++;
+          }
+          if (i < n && s[i] === q) i++;
+          prev = q; continue;
+        }
+        if (c === '`') {
+          i++;
+          while (i < n) {
+            if (s[i] === '\\') { if (s[i + 1] === '\n') pushLn(); i += 2; continue; }
+            if (s[i] === '\n') { pushLn(); i++; continue; }
+            if (s[i] === '`') { i++; break; }
+            if (s[i] === '$' && s[i + 1] === '{') { tplStack.push(depth); depth++; i += 2; break; }
+            i++;
+          }
+          prev = '`'; continue;
+        }
+        if (c === '/') {
+          var isRx = prev === '' || /[(,=:\[!&|?{};+\-*%<>~^]/.test(prev);
+          if (!isRx && /[A-Za-z]/.test(prev)) {
+            isRx = /(?:^|[^\w$.])(?:return|typeof|case|in|of|void|delete|throw|new|else|do)\s*$/.test(s.slice(Math.max(0, i - 14), i));
+          }
+          if (isRx) {
+            var j = i + 1, inCls = false, closed = false;
+            while (j < n && s[j] !== '\n') {
+              if (s[j] === '\\') { j += 2; continue; }
+              if (s[j] === '[') inCls = true;
+              else if (s[j] === ']') inCls = false;
+              else if (s[j] === '/' && !inCls) { closed = true; break; }
+              j++;
+            }
+            if (closed) { i = j + 1; while (i < n && /[a-z]/i.test(s[i])) i++; prev = ')'; continue; }
+          }
+          prev = '/'; i++; continue;
+        }
+        if (c === '{') { depth++; prev = '{'; i++; continue; }
+        if (c === '}') {
+          depth = Math.max(0, depth - 1);
+          if (tplStack.length && tplStack[tplStack.length - 1] === depth) {
+            tplStack.pop(); i++;
+            while (i < n) {
+              if (s[i] === '\\') { if (s[i + 1] === '\n') pushLn(); i += 2; continue; }
+              if (s[i] === '\n') { pushLn(); i++; continue; }
+              if (s[i] === '`') { i++; break; }
+              if (s[i] === '$' && s[i + 1] === '{') { tplStack.push(depth); depth++; i += 2; break; }
+              i++;
+            }
+            prev = '`'; continue;
+          }
+          prev = '}'; i++; continue;
+        }
+        if (!/\s/.test(c)) prev = c;
+        i++;
+      }
+      lineEnd.push(depth);
+      return { start: lineStart, end: lineEnd };
+    }
+
+    function findBlockEnd(lines, idx, tl) {
+      var stD = tl.start[idx] || 0;
+      var opened = false;
+      for (var i = idx; i < lines.length; i++) {
+        var eD = tl.end[i] != null ? tl.end[i] : stD;
+        var sD = tl.start[i] != null ? tl.start[i] : stD;
+        if (eD > stD || (i > idx && sD > stD)) opened = true;
+        if (opened && eD <= stD) return i + 1;
+        if (!opened && i > idx + 3 && /;\s*$/.test(lines[i])) return i + 1;
+      }
+      return Math.min(lines.length, idx + 1);
+    }
+
+    function ownerOf(syms, lineNo) {
+      var best = null;
+      for (var i = 0; i < syms.length; i++) {
+        var s = syms[i];
+        if (lineNo >= s.s && lineNo <= s.e) {
+          if (!best || (s.e - s.s) <= (best.e - best.s)) best = s;
+        }
+      }
+      return best ? best.n : '';
+    }
+
+    function analyzeJsCode(fp, text, lineOffset) {
+      var off = lineOffset || 0;
+      var lines = String(text || '').split('\n');
+      var tl = computeBraceTimeline(text);
+      var syms = [];
+      var seen = {};
+      var transitions = [];
+      var contracts = {
+        httpDef: [], httpCall: [],
+        msgEmit: [], msgListen: [],
+        domHtml: [], domCss: [], domJs: [],
+        stateW: [], stateR: []
+      };
+
+      function addSym(name, args, sLine, eLine, kind) {
+        if (!name || seen[name + '@' + sLine]) return;
+        seen[name + '@' + sLine] = 1;
+        var cleanArgs = String(args || '').replace(/\s+/g, '').slice(0, 28);
+        syms.push({ n: name, a: cleanArgs, s: sLine + off, e: Math.max(sLine, eLine) + off, k: kind, rs: sLine, re: Math.max(sLine, eLine) });
+      }
+
+      for (var i = 0; i < lines.length; i++) {
+        var trimmed = lines[i].trim();
+        if (!trimmed || trimmed.indexOf('//') === 0 || trimmed.indexOf('/*') === 0 || trimmed.indexOf('*') === 0) continue;
+        var depth = tl.start[i] || 0;
+        if (depth > 2) continue;
+
+        var m;
+        if ((m = /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(([^)]*)\)/.exec(trimmed))) {
+          addSym(m[1], m[2], i + 1, findBlockEnd(lines, i, tl), 'fn');
+        } else if ((m = /^(?:export\s+(?:default\s+)?)?class\s+([A-Za-z_$][\w$]*)/.exec(trimmed))) {
+          addSym(m[1], '', i + 1, findBlockEnd(lines, i, tl), 'cls');
+        } else if ((m = /^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:\(([^)]*)\)\s*=>|function\s*\*?\s*\(([^)]*)\)|([A-Za-z_$][\w$]*)\s*=>)/.exec(trimmed))) {
+          addSym(m[1], m[2] || m[3] || m[4] || '', i + 1, findBlockEnd(lines, i, tl), 'fn');
+        } else if (depth <= 1 && (m = /^(?:window|globalThis|self)\.([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:function\s*\(([^)]*)\)|\(|\{)/.exec(trimmed))) {
+          addSym('window.' + m[1], m[2] || '', i + 1, findBlockEnd(lines, i, tl), 'exp');
+        } else if ((m = /^if\s*\([^)]*pathname\s*===\s*['"`](\/[^'"`]+)['"`]/.exec(trimmed))) {
+          addSym('route:' + m[1], '', i + 1, findBlockEnd(lines, i, tl), 'rt');
+        } else if (depth === 2 && (m = /^([A-Za-z_$][\w$]*)\s*:\s*(?:async\s+)?function\s*\(([^)]*)\)/.exec(trimmed))) {
+          addSym(m[1], m[2], i + 1, findBlockEnd(lines, i, tl), 'mth');
+        }
+      }
+
+      var routeRe = /['"`](\/(?:api\/[\w\-./]+|dev\/api\/[\w\-]+|bridge\/[\w\-]+|control|state|ticks-batch|ticks|status|trade|ping|monitor|health|dev|extos))['"`]/g;
+      var jsIdRe = /(?:getElementById|\$|querySelector(?:All)?)\(\s*['"`]#?([A-Za-z][A-Za-z0-9_-]{1,48})['"`]\s*\)/g;
+      var stRe = /\b(state|botsettings|settings|cfg|devWorkspace|registry|repoFiles)\.([A-Za-z_$][\w$]{1,36})\b/g;
+      var lsRe = /(?:localStorage|sessionStorage)\.(getItem|setItem)\(\s*['"`]([^'"`]{3,60})['"`]/g;
+
+      for (var li = 0; li < lines.length; li++) {
+        var ln = lines[li];
+        var absLn = li + 1 + off;
+        var m2;
+
+        routeRe.lastIndex = 0;
+        while ((m2 = routeRe.exec(ln))) {
+          var rt = m2[1];
+          var isDef = /(?:pathname\s*===|pathname\.indexOf|app\.(?:get|post|put|delete)|router\.(?:get|post))/.test(ln) ||
+            (fp === 'devpatch.js' && /\/dev\/api\/|\/api\/context-/.test(ln));
+          uniqPush(isDef ? contracts.httpDef : contracts.httpCall, rt);
+        }
+
+        if (/(?:postMessage|sendMessage|broadcast|emitBridge)\s*\(/.test(ln)) {
+          var tm = /type\s*:\s*['"`]([A-Za-z0-9_.:-]+)['"`]/.exec(ln);
+          if (tm) uniqPush(contracts.msgEmit, tm[1]);
+          for (var k = 0; k < KNOWN_MSGS.length; k++) {
+            if (ln.indexOf(KNOWN_MSGS[k]) >= 0) uniqPush(contracts.msgEmit, KNOWN_MSGS[k]);
+          }
+        }
+        if (/(?:\.type\s*===|case\s+['"`]|onMessage|addEventListener\s*\(\s*['"`]message['"`])/.test(ln)) {
+          var lm = /(?:type\s*===|case)\s*['"`]([A-Za-z0-9_.:-]+)['"`]/.exec(ln);
+          if (lm) uniqPush(contracts.msgListen, lm[1]);
+        }
+        for (var k2 = 0; k2 < KNOWN_MSGS.length; k2++) {
+          var mk = KNOWN_MSGS[k2];
+          if (ln.indexOf(mk) >= 0) {
+            if (/(?:postMessage|sendMessage|broadcast|emitBridge)/.test(ln)) uniqPush(contracts.msgEmit, mk);
+            else if (/(?:\bd\.|\bmsg\.|\bdata\.|\be\.data|===)/.test(ln)) uniqPush(contracts.msgListen, mk);
+          }
+        }
+
+        jsIdRe.lastIndex = 0;
+        while ((m2 = jsIdRe.exec(ln))) {
+          if (!DOM_IGNORE[m2[1]]) uniqPush(contracts.domJs, '#' + m2[1]);
+        }
+
+        stRe.lastIndex = 0;
+        while ((m2 = stRe.exec(ln))) {
+          var sk = m2[1] + '.' + m2[2];
+          var tail = ln.slice(m2.index + m2[0].length, m2.index + m2[0].length + 12);
+          var isW = /^\s*(?:=[^=]|\+=|-=|\+\+|--)/.test(tail);
+          uniqPush(isW ? contracts.stateW : contracts.stateR, sk);
+        }
+        lsRe.lastIndex = 0;
+        while ((m2 = lsRe.exec(ln))) {
+          uniqPush(m2[1] === 'setItem' ? contracts.stateW : contracts.stateR, 'ls:' + m2[2]);
+        }
+
+        var trig = '';
+        var handler = '';
+        var evM = /(?:\$\(\s*['"`]([^'"`]+)['"`]\s*\)|getElementById\(\s*['"`]([^'"`]+)['"`]\s*\)|(\w+))\??\.addEventListener\(\s*['"`](click|change|input|submit|message|keydown)['"`]\s*,\s*(?:([A-Za-z_$][\w$]*)|(?:async\s+)?function|\()/.exec(ln);
+        if (evM) {
+          var tgt = evM[1] ? ('#' + evM[1]) : (evM[2] ? ('#' + evM[2]) : (evM[3] || 'el'));
+          trig = evM[4] + ':' + tgt;
+          handler = evM[5] || ownerOf(syms, absLn) || ('anon@L' + absLn);
+        } else if (/chrome\.runtime\.onMessage\.addListener/.test(ln)) {
+          trig = 'chrome.onMessage';
+          handler = ownerOf(syms, absLn) || ('onMsg@L' + absLn);
+        } else if ((evM = /pathname\s*===\s*['"`](\/[^'"`]+)['"`]/.exec(ln))) {
+          trig = 'http:' + evM[1];
+          handler = ownerOf(syms, absLn) || ('route@L' + absLn);
+        }
+
+        if (trig && transitions.length < 18) {
+          var endIdx = findBlockEnd(lines, li, tl);
+          var bodyChunk = lines.slice(li, Math.min(endIdx, li + 45)).join('\n');
+          var writes = [];
+          var emits = [];
+          var calls = [];
+          var wm;
+          var wrRe = /(?:localStorage|sessionStorage)\.setItem\(\s*['"`]([^'"`]+)['"`]|\b(devWorkspace|devBusy|devReq|devLastPatch|selectedId|registry|state)\b\s*(?:\[[^\]]+\]|\.\w+)?\s*=[^=]/g;
+          while ((wm = wrRe.exec(bodyChunk)) && writes.length < 4) {
+            uniqPush(writes, wm[1] ? ('ls:' + wm[1]) : wm[2]);
+          }
+          if (/postMessage\s*\(/.test(bodyChunk)) uniqPush(emits, 'postMessage');
+          if (/chrome\.runtime\.sendMessage/.test(bodyChunk)) uniqPush(emits, 'chrome.sendMessage');
+          var fm;
+          var ftRe = /fetch\(\s*['"`]([^'"`]{2,48})['"`]/g;
+          while ((fm = ftRe.exec(bodyChunk)) && emits.length < 3) uniqPush(emits, 'fetch:' + fm[1]);
+          var cm;
+          var cRe = /\b([A-Za-z_$][\w$]{2,})\s*\(/g;
+          while ((cm = cRe.exec(bodyChunk)) && calls.length < 4) {
+            if (!CALL_IGNORE[cm[1]] && cm[1] !== handler) uniqPush(calls, cm[1]);
+          }
+          transitions.push({ trig: trig, fn: handler, w: writes, em: emits, cal: calls });
+        }
+      }
+
+      var fnCalls = {};
+      for (var si = 0; si < syms.length && si < 40; si++) {
+        var sym = syms[si];
+        if (sym.k !== 'fn' && sym.k !== 'mth' && sym.k !== 'exp') continue;
+        var seg = lines.slice(sym.rs - 1, Math.min(sym.re, sym.rs + 120)).join('\n');
+        var rawOut = [];
+        var cRe2 = /\b([A-Za-z_$][\w$]{2,}(?:\.[A-Za-z_$][\w$]{2,})?)\s*\(/g;
+        var cm2;
+        while ((cm2 = cRe2.exec(seg)) && rawOut.length < 30) {
+          var cname = cm2[1];
+          var tailName = cname.indexOf('.') >= 0 ? cname.split('.').pop() : cname;
+          if (CALL_IGNORE[cname] || CALL_IGNORE[tailName] || cname === sym.n || tailName === sym.n) continue;
+          uniqPush(rawOut, cname);
+        }
+        if (rawOut.length) fnCalls[sym.n] = rawOut;
+      }
+
+      return { syms: syms, transitions: transitions, contracts: contracts, fnCalls: fnCalls };
+    }
+
+    function analyzeFile(fp, text) {
+      var src = String(text || '');
+      var lines = src.split('\n');
+      var res = {
+        path: fp,
+        bytes: src.length,
+        lines: lines.length,
+        hash: fnv1a(src),
+        syms: [],
+        transitions: [],
+        fnCalls: {},
+        contracts: {
+          httpDef: [], httpCall: [],
+          msgEmit: [], msgListen: [],
+          domHtml: [], domCss: [], domJs: [],
+          stateW: [], stateR: []
+        }
+      };
+
+      if (/\.(js|mjs|cjs|ts|jsx|tsx)$/i.test(fp)) {
+        var jr = analyzeJsCode(fp, src, 0);
+        res.syms = jr.syms;
+        res.transitions = jr.transitions;
+        res.fnCalls = jr.fnCalls;
+        res.contracts = jr.contracts;
+        return res;
+      }
+
+      if (/\.html?$/i.test(fp)) {
+        var idRe = /\bid=["']([A-Za-z][A-Za-z0-9_-]{1,48})["']/g;
+        var scriptSrcRe = /<script\b[^>]*\bsrc=["']([^"']+)["']/gi;
+        var m;
+        for (var i = 0; i < lines.length; i++) {
+          idRe.lastIndex = 0;
+          while ((m = idRe.exec(lines[i]))) {
+            if (!DOM_IGNORE[m[1]]) uniqPush(res.contracts.domHtml, '#' + m[1]);
+          }
+          scriptSrcRe.lastIndex = 0;
+          while ((m = scriptSrcRe.exec(lines[i]))) {
+            res.syms.push({ n: 'src:' + m[1], a: '', s: i + 1, e: i + 1, k: 'inc' });
+          }
+        }
+        var inlineRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+        while ((m = inlineRe.exec(src))) {
+          if (/\bsrc\s*=/i.test(m[1] || '')) continue;
+          var beforeLn = src.slice(0, m.index).split('\n').length - 1;
+          var sub = analyzeJsCode(fp, m[2] || '', beforeLn);
+          res.syms = res.syms.concat(sub.syms);
+          res.transitions = res.transitions.concat(sub.transitions);
+          Object.keys(sub.fnCalls).forEach(function (k) { res.fnCalls[k] = sub.fnCalls[k]; });
+          ['httpDef', 'httpCall', 'msgEmit', 'msgListen', 'domJs', 'stateW', 'stateR'].forEach(function (ck) {
+            sub.contracts[ck].forEach(function (v) { uniqPush(res.contracts[ck], v); });
+          });
+        }
+        return res;
+      }
+
+      if (/\.css$/i.test(fp)) {
+        var cssIdRe = /(?:^|[\s,>+~])#([A-Za-z][A-Za-z0-9_-]{1,48})\b/g;
+        var cssVarRe = /(--[a-zA-Z0-9_-]{2,36})\s*:/g;
+        var mc;
+        for (var ci = 0; ci < lines.length; ci++) {
+          cssIdRe.lastIndex = 0;
+          while ((mc = cssIdRe.exec(lines[ci]))) {
+            if (!/^[0-9a-f]{3,8}$/i.test(mc[1])) uniqPush(res.contracts.domCss, '#' + mc[1]);
+          }
+          cssVarRe.lastIndex = 0;
+          while ((mc = cssVarRe.exec(lines[ci])) && res.syms.length < 16) {
+            res.syms.push({ n: mc[1], a: '', s: ci + 1, e: ci + 1, k: 'var' });
+          }
+        }
+        return res;
+      }
+
+      if (/\.json$/i.test(fp)) {
+        try {
+          var obj = JSON.parse(src);
+          if (obj && typeof obj === 'object') {
+            Object.keys(obj).slice(0, 16).forEach(function (k) {
+              res.syms.push({ n: k, a: '', s: 1, e: lines.length, k: 'key' });
+            });
+            if (fp.endsWith('manifest.json')) {
+              if (obj.background && obj.background.service_worker) res.syms.push({ n: 'bg:' + obj.background.service_worker, a: '', s: 1, e: 1, k: 'cfg' });
+              if (Array.isArray(obj.permissions)) res.syms.push({ n: 'perms:' + obj.permissions.slice(0, 8).join('+'), a: '', s: 1, e: 1, k: 'cfg' });
+            } else if (fp.endsWith('package.json') && obj.scripts) {
+              Object.keys(obj.scripts).slice(0, 6).forEach(function (sk) {
+                res.syms.push({ n: 'npm:' + sk, a: '', s: 1, e: 1, k: 'cfg' });
+              });
+            }
+          }
+        } catch (e) {}
+        return res;
+      }
+
+      if (/\.(kt|java)$/i.test(fp)) {
+        for (var ki = 0; ki < lines.length && res.syms.length < 24; ki++) {
+          var km = /^\s*(?:public|private|protected|internal|override|suspend|open|data|\s)*(?:(class|interface|object)\s+([A-Za-z_]\w*)|(?:fun|[\w<>\[\]]+)\s+([A-Za-z_]\w*)\s*\(([^)]*)\))/.exec(lines[ki]);
+          if (km) {
+            var nm = km[2] || km[3];
+            if (nm && !CALL_IGNORE[nm]) res.syms.push({ n: nm, a: (km[4] || '').slice(0, 24), s: ki + 1, e: ki + 1, k: km[1] ? 'cls' : 'fn' });
+          }
+        }
+      } else if (/\.xml$/i.test(fp)) {
+        for (var xi = 0; xi < lines.length && res.syms.length < 24; xi++) {
+          var xm = /<(activity|service|receiver|uses-permission)\b[^>]*android:name=["']([^"']+)["']|android:id=["']@\+?id\/([^"']+)["']/.exec(lines[xi]);
+          if (xm) {
+            if (xm[3]) uniqPush(res.contracts.domHtml, '#' + xm[3]);
+            else res.syms.push({ n: xm[1] + ':' + xm[2].split('.').pop(), a: '', s: xi + 1, e: xi + 1, k: 'xml' });
+          }
+        }
+      } else if (/\.py$/i.test(fp)) {
+        for (var pi = 0; pi < lines.length && res.syms.length < 24; pi++) {
+          var pm = /^\s*(?:async\s+)?(def|class)\s+([A-Za-z_]\w*)\s*(?:\(([^)]*)\))?/.exec(lines[pi]);
+          if (pm) res.syms.push({ n: pm[2], a: (pm[3] || '').slice(0, 24), s: pi + 1, e: pi + 1, k: pm[1] === 'class' ? 'cls' : 'fn' });
+        }
+      }
+      return res;
+    }
+
+    function buildRepoModel(repoId, ws) {
+      var paths = Object.keys(ws || {}).sort();
+      var files = {};
+      var fileHashes = {};
+      var globalSymOwner = {};
+      var contracts = { http: {}, msg: {}, dom: {}, state: {} };
+
+      function ensure(map, k, factory) {
+        if (!map[k]) map[k] = factory();
+        return map[k];
+      }
+
+      for (var i = 0; i < paths.length; i++) {
+        var fp = paths[i];
+        var info = analyzeFile(fp, ws[fp]);
+        files[fp] = info;
+        fileHashes[fp] = info.hash;
+        for (var s = 0; s < info.syms.length; s++) {
+          var sn = info.syms[s].n;
+          if (!globalSymOwner[sn]) globalSymOwner[sn] = fp;
+        }
+        info.contracts.httpDef.forEach(function (k) { uniqPush(ensure(contracts.http, k, function () { return { def: [], call: [] }; }).def, fp); });
+        info.contracts.httpCall.forEach(function (k) { uniqPush(ensure(contracts.http, k, function () { return { def: [], call: [] }; }).call, fp); });
+        info.contracts.msgEmit.forEach(function (k) { uniqPush(ensure(contracts.msg, k, function () { return { emit: [], listen: [] }; }).emit, fp); });
+        info.contracts.msgListen.forEach(function (k) { uniqPush(ensure(contracts.msg, k, function () { return { emit: [], listen: [] }; }).listen, fp); });
+        info.contracts.domHtml.forEach(function (k) { uniqPush(ensure(contracts.dom, k, function () { return { html: [], css: [], js: [] }; }).html, fp); });
+        info.contracts.domCss.forEach(function (k) { uniqPush(ensure(contracts.dom, k, function () { return { html: [], css: [], js: [] }; }).css, fp); });
+        info.contracts.domJs.forEach(function (k) { uniqPush(ensure(contracts.dom, k, function () { return { html: [], css: [], js: [] }; }).js, fp); });
+        info.contracts.stateW.forEach(function (k) { uniqPush(ensure(contracts.state, k, function () { return { w: [], r: [] }; }).w, fp); });
+        info.contracts.stateR.forEach(function (k) { uniqPush(ensure(contracts.state, k, function () { return { w: [], r: [] }; }).r, fp); });
+      }
+
+      var callEdges = {};
+      var BOUNDARY_API = { 'fetch': 1, 'postMessage': 1, 'chrome.runtime.sendMessage': 1, 'localStorage.setItem': 1, 'indexedDB.open': 1 };
+      for (var pi = 0; pi < paths.length; pi++) {
+        var f = paths[pi];
+        var fc = files[f].fnCalls || {};
+        var fnNames = Object.keys(fc);
+        for (var fi = 0; fi < fnNames.length; fi++) {
+          var caller = fnNames[fi];
+          var resolved = [];
+          var rawList = fc[caller];
+          for (var ci = 0; ci < rawList.length && resolved.length < 10; ci++) {
+            var target = rawList[ci];
+            var tail = target.indexOf('.') >= 0 ? target.split('.').pop() : target;
+            if (globalSymOwner[target] || globalSymOwner[tail] || BOUNDARY_API[target] || BOUNDARY_API[tail]) {
+              uniqPush(resolved, target);
+            }
+          }
+          if (resolved.length) callEdges[f + ':' + caller] = resolved;
+        }
+      }
+
+      var repoHash = fnv1a(paths.map(function (p) { return p + ':' + fileHashes[p]; }).join('|'));
+      return {
+        repoId: repoId,
+        paths: paths,
+        files: files,
+        fileHashes: fileHashes,
+        hash: repoHash,
+        callEdges: callEdges,
+        contracts: contracts,
+        ts: Date.now()
+      };
+    }
+
+    function fmtSymRow(info, maxSyms) {
+      var kb = (info.bytes / 1024).toFixed(1) + 'KB';
+      var list = info.syms.slice(0, maxSyms || 14).map(function (s) {
+        return s.n + (s.a ? '(' + s.a + ')' : '') + '@L' + s.s + (s.e > s.s ? '-' + s.e : '');
+      });
+      return 'F:' + info.path + '|' + kb + '|' + info.lines + 'L' + (list.length ? '|' + list.join(',') : '');
+    }
+
+    function fmtTransition(fp, tr) {
+      var segs = ['TRIG:' + fp + ':' + tr.trig, 'FN:' + tr.fn];
+      if (tr.w.length) segs.push('W:' + tr.w.join(','));
+      if (tr.em.length) segs.push('EMIT:' + tr.em.join(','));
+      if (tr.cal.length) segs.push('CALL:' + tr.cal.join(','));
+      return segs.join(' -> ');
+    }
+
+    function renderFull(model, opts) {
+      var maxChars = Number(opts.maxChars) || DEFAULT_MAX_CHARS;
+      var selSet = {};
+      (opts.selectedFiles || []).forEach(function (f) { selSet[f] = 1; });
+      var ordered = model.paths.slice().sort(function (a, b) {
+        return (selSet[b] ? 1 : 0) - (selSet[a] ? 1 : 0) || (a < b ? -1 : 1);
+      });
+
+      var out = [
+        '=== NEURAL_IR v1 | REPO: ' + model.repoId + ' | KIND: ' + (opts.kind || 'repo') + ' | FILES: ' + model.paths.length + ' | HASH: ' + model.hash + ' | MODE: FULL ===',
+        '@SYMTAB'
+      ];
+      var chars = out.join('\n').length;
+
+      for (var i = 0; i < ordered.length; i++) {
+        var row = fmtSymRow(model.files[ordered[i]], selSet[ordered[i]] ? 18 : 10);
+        if (chars + row.length > maxChars * 0.50 && i > 8) {
+          out.push('...+' + (ordered.length - i) + ' files omitted (budget cap)');
+          break;
+        }
+        out.push(row);
+        chars += row.length + 1;
+      }
+
+      var edgeKeys = Object.keys(model.callEdges).sort(function (a, b) {
+        var fa = a.split(':')[0], fb = b.split(':')[0];
+        return (selSet[fb] ? 1 : 0) - (selSet[fa] ? 1 : 0) || (a < b ? -1 : 1);
+      });
+      if (edgeKeys.length && chars < maxChars * 0.72) {
+        out.push('@CALLGRAPH');
+        for (var ei = 0; ei < edgeKeys.length && ei < 55; ei++) {
+          var ek = edgeKeys[ei];
+          var eLine = ek + ' -> ' + model.callEdges[ek].join(',');
+          if (chars + eLine.length > maxChars * 0.74) break;
+          out.push(eLine);
+          chars += eLine.length + 1;
+        }
+      }
+
+      var trLines = [];
+      for (var ti = 0; ti < ordered.length; ti++) {
+        var fInfo = model.files[ordered[ti]];
+        for (var tj = 0; tj < fInfo.transitions.length && trLines.length < 35; tj++) {
+          trLines.push(fmtTransition(fInfo.path, fInfo.transitions[tj]));
+        }
+      }
+      if (trLines.length && chars < maxChars * 0.86) {
+        out.push('@STATEMATRIX');
+        for (var k = 0; k < trLines.length; k++) {
+          if (chars + trLines[k].length > maxChars * 0.88) break;
+          out.push(trLines[k]);
+          chars += trLines[k].length + 1;
+        }
+      }
+
+      var cLines = [];
+      Object.keys(model.contracts.http).sort().forEach(function (r) {
+        var c = model.contracts.http[r];
+        cLines.push('HTTP:' + r + '|DEF:' + (c.def.join(',') || '-') + '|CALL:' + (c.call.join(',') || '-'));
+      });
+      Object.keys(model.contracts.msg).sort().forEach(function (m) {
+        var c = model.contracts.msg[m];
+        if (c.emit.length || c.listen.length) {
+          cLines.push('MSG:' + m + '|EMIT:' + (c.emit.join(',') || '-') + '|LISTEN:' + (c.listen.join(',') || '-'));
+        }
+      });
+      Object.keys(model.contracts.dom).sort().forEach(function (d) {
+        var c = model.contracts.dom[d];
+        var layers = (c.html.length ? 1 : 0) + (c.css.length ? 1 : 0) + (c.js.length ? 1 : 0);
+        if (layers >= 2 && cLines.length < 70) {
+          cLines.push('DOM:' + d + '|H:' + (c.html.slice(0, 2).join(',') || '-') + '|C:' + (c.css.slice(0, 2).join(',') || '-') + '|J:' + (c.js.slice(0, 3).join(',') || '-'));
+        }
+      });
+      Object.keys(model.contracts.state).sort().forEach(function (s) {
+        var c = model.contracts.state[s];
+        if (c.w.length && c.r.length && cLines.length < 95) {
+          cLines.push('STATE:' + s + '|W:' + c.w.slice(0, 3).join(',') + '|R:' + c.r.slice(0, 3).join(','));
+        }
+      });
+
+      if (cLines.length && chars < maxChars) {
+        out.push('@CONTRACTS');
+        for (var ci = 0; ci < cLines.length; ci++) {
+          if (chars + cLines[ci].length > maxChars) break;
+          out.push(cLines[ci]);
+          chars += cLines[ci].length + 1;
+        }
+      }
+
+      out.push('=== END_NEURAL_IR ===');
+      return out.join('\n');
+    }
+
+    function renderDelta(prev, next, opts) {
+      var added = [], modified = [], removed = [];
+      next.paths.forEach(function (p) {
+        if (!prev.fileHashes[p]) added.push(p);
+        else if (prev.fileHashes[p] !== next.fileHashes[p]) modified.push(p);
+      });
+      prev.paths.forEach(function (p) {
+        if (!next.fileHashes[p]) removed.push(p);
+      });
+
+      if (!added.length && !modified.length && !removed.length) {
+        return {
+          mode: 'UNCHANGED',
+          text: '=== NEURAL_IR_DELTA | REPO: ' + next.repoId + ' | KIND: ' + (opts.kind || 'repo') + ' | STATUS: UNCHANGED | BASE_HASH: ' + next.hash + ' | FILES: ' + next.paths.length + ' ==='
+        };
+      }
+
+      var touched = added.concat(modified);
+      var out = [
+        '=== NEURAL_IR_DELTA | REPO: ' + next.repoId + ' | KIND: ' + (opts.kind || 'repo') + ' | PREV: ' + prev.hash + ' -> HASH: ' + next.hash + ' | +:' + added.length + ' ~:' + modified.length + ' -:' + removed.length + ' ==='
+      ];
+      if (removed.length) out.push('@REMOVED: ' + removed.join(', '));
+      out.push('@SYMTAB_DELTA');
+      touched.forEach(function (fp) {
+        var tag = prev.fileHashes[fp] ? '~' : '+';
+        var curInfo = next.files[fp];
+        var oldSyms = prev.files[fp] ? prev.files[fp].syms.map(function (s) { return s.n; }) : [];
+        var newSyms = curInfo.syms.map(function (s) { return s.n; });
+        var symPlus = newSyms.filter(function (n) { return oldSyms.indexOf(n) < 0; });
+        var symMinus = oldSyms.filter(function (n) { return newSyms.indexOf(n) < 0; });
+        out.push(tag + fmtSymRow(curInfo, 16) +
+          (symPlus.length ? ' [+' + symPlus.slice(0, 6).join(',') + ']' : '') +
+          (symMinus.length ? ' [-' + symMinus.slice(0, 6).join(',') + ']' : ''));
+      });
+
+      var edgeOut = [];
+      touched.forEach(function (fp) {
+        Object.keys(next.callEdges).forEach(function (ek) {
+          if (ek.indexOf(fp + ':') === 0 && edgeOut.length < 25) {
+            edgeOut.push(ek + ' -> ' + next.callEdges[ek].join(','));
+          }
+        });
+      });
+      if (edgeOut.length) {
+        out.push('@CALLGRAPH_DELTA');
+        edgeOut.forEach(function (l) { out.push(l); });
+      }
+
+      var trOut = [];
+      touched.forEach(function (fp) {
+        (next.files[fp].transitions || []).forEach(function (tr) {
+          if (trOut.length < 15) trOut.push(fmtTransition(fp, tr));
+        });
+      });
+      if (trOut.length) {
+        out.push('@STATEMATRIX_DELTA');
+        trOut.forEach(function (l) { out.push(l); });
+      }
+
+      out.push('=== END_NEURAL_IR_DELTA ===');
+      return { mode: 'DELTA', text: out.join('\n') };
+    }
+
+    function compile(repoId, workspaceMap, opts) {
+      opts = opts || {};
+      var id = String(repoId || 'UNKNOWN');
+      var model = buildRepoModel(id, workspaceMap || {});
+      var prev = baselines[id];
+      var isStale = !prev || (Date.now() - prev.ts > STALE_MS);
+
+      if (opts.forceFull || isStale) {
+        var fullText = renderFull(model, opts);
+        baselines[id] = model;
+        return { mode: 'FULL', hash: model.hash, chars: fullText.length, text: fullText, model: model };
+      }
+
+      var delta = renderDelta(prev, model, opts);
+      baselines[id] = model;
+      return { mode: delta.mode, hash: model.hash, chars: delta.text.length, text: delta.text, model: model };
+    }
+
+    function resetBaseline(repoId) {
+      if (repoId) delete baselines[repoId];
+      else baselines = {};
+    }
+
+    function buildAtlas(rec, ws, allRepos) {
+      var filtered = {};
+      Object.keys(ws || {}).forEach(function (p) {
+        if (!PROTECTED_RE.test(p)) filtered[p] = ws[p];
+      });
+      var model = buildRepoModel(rec.id, filtered);
+      var regSummary = (allRepos || []).map(function (x) { return x.name + '(' + x.kind + ')'; }).join(', ');
+      var irText = 'ALL_REGISTERED_REPOS: ' + regSummary + '\n' + renderFull(model, { kind: rec.kind, maxChars: 18000 });
+      var fileCards = model.paths.map(function (p) {
+        var fi = model.files[p];
+        return {
+          repo: rec.name, path: p, bytes: fi.bytes, lines: fi.lines,
+          mirrorStatus: 'UNIQUE', role: rec.kind,
+          symbols: fi.syms.slice(0, 20).map(function (s) { return s.n; })
+        };
+      });
+      function toRefs(map, aKey, bKey, outA, outB) {
+        var res = {};
+        Object.keys(map).forEach(function (k) {
+          res[k] = {};
+          res[k][outA] = (map[k][aKey] || []).map(function (f) { return { repo: rec.name, file: f, line: 1 }; });
+          res[k][outB] = (map[k][bKey] || []).map(function (f) { return { repo: rec.name, file: f, line: 1 }; });
+        });
+        return res;
+      }
+      var domMap = {};
+      Object.keys(model.contracts.dom).forEach(function (k) {
+        var d = model.contracts.dom[k];
+        domMap[k] = {
+          html: d.html.map(function (f) { return { repo: rec.name, file: f, line: 1 }; }),
+          css: d.css.map(function (f) { return { repo: rec.name, file: f, line: 1 }; }),
+          js: d.js.map(function (f) { return { repo: rec.name, file: f, line: 1 }; })
+        };
+      });
+      return {
+        ok: true,
+        universal: true,
+        selfRepo: rec.name,
+        repoId: rec.id,
+        fileCount: fileCards.length,
+        atlasHash: 'nir-' + rec.id + '-' + model.hash,
+        estimatedTokens: Math.ceil(irText.length / 3.8),
+        atlas: irText,
+        files: fileCards,
+        contracts: {
+          http: toRefs(model.contracts.http, 'def', 'call', 'definedIn', 'calledBy'),
+          msg: toRefs(model.contracts.msg, 'emit', 'listen', 'emitters', 'listeners'),
+          dom: domMap,
+          state: toRefs(model.contracts.state, 'w', 'r', 'writers', 'readers')
+        }
+      };
+    }
+
+    return {
+      compile: compile,
+      resetBaseline: resetBaseline,
+      buildAtlas: buildAtlas,
+      getHash: function (repoId) { return baselines[repoId] ? baselines[repoId].hash : ''; }
+    };
+  })();
 
   window.UniversalRepo = {
     list: listRepos,

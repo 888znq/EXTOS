@@ -684,8 +684,12 @@
     out += sel.map(function (f) { return '==== FILE: ' + f + ' ====\n' + ws[f]; }).join('\n\n');
     const rest = allFiles.filter(function (f) { return sel.indexOf(f) < 0; });
     if (rest.length) {
-      out += '\n\nOTHER MODULAR FILES (not attached):\n' + rest.map(function (f) { return devFileSummary(f, ws[f]); }).join('\n');
-      out += '\nIf you need one of these files before patching, reply with ONLY its @filepath (e.g. @' + rest[0] + ') and NO patch.';
+      if (window.NeuralContext && typeof window.NeuralContext.compile === 'function') {
+        out += '\n\nOTHER MODULAR FILES (' + rest.length + ' files indexed in @SYMTAB above; if needed reply ONLY @filepath, e.g. @' + rest[0] + ').';
+      } else {
+        out += '\n\nOTHER MODULAR FILES (not attached):\n' + rest.map(function (f) { return devFileSummary(f, ws[f]); }).join('\n');
+        out += '\nIf you need one of these files before patching, reply with ONLY its @filepath (e.g. @' + rest[0] + ') and NO patch.';
+      }
     }
     return out;
   }
@@ -786,6 +790,21 @@
       if (window.__devShotClear) window.__devShotClear();
     }
     if (wantSource) {
+      /* EXTOS_NEURAL_IR_MIDDLEWARE_V1 */
+      if (window.NeuralContext && typeof window.NeuralContext.compile === 'function') {
+        try {
+          const forceFullIr = /@(?:fullir|resetir)\b/i.test(String(instruction || ''));
+          const irRes = window.NeuralContext.compile('888znq/EXTOS', devWorkspace, {
+            kind: 'extos',
+            selectedFiles: selected,
+            forceFull: forceFullIr,
+            maxChars: 14000
+          });
+          if (irRes && irRes.text) parts.push(irRes.text);
+        } catch (irErr) {
+          try { devLog('WARN', 'NeuralContext compile skipped: ' + ((irErr && irErr.message) || irErr)); } catch (e0) {}
+        }
+      }
       parts.push(devFormatDirectSource(selected, devWorkspace));
       devExtras().forEach(function (x) { if (x) parts.push(x); });
     }
@@ -849,7 +868,11 @@
     if (sent) devToast((devNuts ? '🥜' : '⚡') + ' Direct payload' + countTxt + ' sent to AI', 3000);
     else devToast('🚀 Direct payload' + countTxt + ' copied!');
   }
-  async function devPayloadClick() {
+  async function devPayloadClick(ev) {
+    if (ev && ev.shiftKey && window.NeuralContext && typeof window.NeuralContext.resetBaseline === 'function') {
+      window.NeuralContext.resetBaseline();
+      devToast('Neural IR baseline reset - sending FULL context', 2200);
+    }
     if (window.UniversalRepo && typeof window.UniversalRepo.shouldInterceptPayload === 'function' && window.UniversalRepo.shouldInterceptPayload()) {
       var boxU = $('dev-instruction');
       await window.UniversalRepo.runActiveLoop((boxU ? boxU.value : '').trim());
