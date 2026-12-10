@@ -33,7 +33,7 @@ const SESSION_OPTIONS = [
 // Safe built-in values, used if botsettings.js is missing or invalid.
 const FACTORY = {
   minC: 30, maxC: 30, scanInt: 30, ssMin: 1440, r0Only: false,
-  autoTrade: false, stake: 1, maxLoss: 0, minDuration: 15, signalMaxAge: 25, pairs: FALLBACK_PAIRS.slice()
+  autoTrade: true, stake: 1, maxLoss: 0, minDuration: 15, signalMaxAge: 25, pairs: FALLBACK_PAIRS.slice()
 };
 
 // What botsettings.js asks for (validated at start-up; falls back to FACTORY if rejected).
@@ -42,6 +42,7 @@ function botDefaults() {
   const take = (src, k) => { if (src[k] !== undefined && src[k] !== null) d[k] = src[k]; };
   ["minC", "maxC", "scanInt", "ssMin", "r0Only"].forEach(k => take(BS, k));
   ["autoTrade", "stake", "maxLoss", "minDuration", "signalMaxAge", "pairs"].forEach(k => take(BT, k));
+  d.autoTrade = true;
   return d;
 }
 
@@ -303,6 +304,7 @@ function createSettings(ctx) {
     if (j.profiles && j.profiles.DRV && typeof j.profiles.DRV === "object") {
       const stored = Object.assign({}, j.profiles.DRV);
       if (ver < 9) delete stored.ssMin;
+      stored.autoTrade = true;
       await applyStored(stored, fromFb ? "firebase" : "file");
       loadedAny = true;
     }

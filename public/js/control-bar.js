@@ -316,7 +316,11 @@ function _ucHasActiveEdit(container) {
 var ae = document.activeElement;
 return !!(container && ae && container.contains(ae) && (ae.tagName === "INPUT" || ae.tagName === "SELECT"));
 }
+var _ucHidden = { auto: 1, pairs: 1, maxLoss: 1, minDur: 1, sigAge: 1 };
 function _ucOrderedIds() {
+return _ucOrderedIds0().filter(function (id) { return !_ucHidden[id]; });
+}
+function _ucOrderedIds0() {
 var out = [], seen = {}, i;
 for (i = 0; i < _ucOrder.length; i++) if (_ucAllowed[_ucOrder[i]] && !seen[_ucOrder[i]]) { seen[_ucOrder[i]] = 1; out.push(_ucOrder[i]); }
 for (i = 0; i < _ucDefaultOrder.length; i++) if (!seen[_ucDefaultOrder[i]]) { seen[_ucDefaultOrder[i]] = 1; out.push(_ucDefaultOrder[i]); }
