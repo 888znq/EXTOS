@@ -1727,7 +1727,10 @@
 
   var MAX_NEED_CONTEXT_HOPS = 2;
   var TOKEN_BUDGET_CEILING = 22000;
+  var DEFAULT_EXTOS_RENDER_URL = 'https://extos-cloud-888znq.onrender.com';
+  var DEFAULT_DRVBOT_RENDER_URL = 'https://drvbot-bridge-888znq.onrender.com';
   var cachedApiBase = '';
+  var cachedDrvbotBase = '';
   var cachedAtlas = null;
 
   function getNeuralModel() {
@@ -1766,36 +1769,212 @@
     return '';
   }
 
+  function getConfiguredDrvbotBase() {
+    if (cachedDrvbotBase) return cachedDrvbotBase;
+    try {
+      var custom = (localStorage.getItem('split-view:drvbot-api-base') || '').trim().replace(/\/+$/, '');
+      if (custom) return custom;
+    } catch (e) {}
+    return DEFAULT_DRVBOT_RENDER_URL;
+  }
+
+  async function probeAtlasEndpoint(base, timeoutMs, forceRefresh) {
+    var ctl = new AbortController();
+    var t = setTimeout(function () { ctl.abort(); }, timeoutMs || 8000);
+    try {
+      var res = await fetch(base + '/api/context-atlas' + (forceRefresh ? '?refresh=1' : ''), {
+        method: 'GET',
+        cache: 'no-store',
+        signal: ctl.signal
+      });
+      if (!res.ok) return null;
+      var data = await res.json();
+      return (data && data.ok && data.atlas) ? data : null;
+    } catch (e) {
+      return null;
+    } finally {
+      clearTimeout(t);
+    }
+  }
+
   async function resolveContextApiBase() {
     if (cachedApiBase) return cachedApiBase;
     var candidates = [];
     try {
       var custom = (localStorage.getItem('split-view:context-api-base') || '').trim().replace(/\/+$/, '');
-      if (custom) candidates.push(custom);
+      if (custom) candidates.push({ url: custom, ms: 12000 });
     } catch (e) {}
     try {
-      if (location && /^https?:/i.test(location.protocol)) candidates.push(location.origin);
+      if (location && /^https?:/i.test(location.protocol)) {
+        candidates.push({ url: location.origin, ms: 12000 });
+      }
     } catch (e2) {}
-    candidates.push('http://127.0.0.1:3000', 'http://localhost:3000', 'http://127.0.0.1:3001');
+    candidates.push({ url: 'http://127.0.0.1:3000', ms: 1200 });
+    candidates.push({ url: DEFAULT_EXTOS_RENDER_URL, ms: 15000 });
 
+    var seen = {};
     for (var i = 0; i < candidates.length; i++) {
-      var base = candidates[i];
-      try {
-        var ctl = new AbortController();
-        var t = setTimeout(function () { ctl.abort(); }, 1800);
-        var res = await fetch(base + '/api/context-atlas', { method: 'GET', cache: 'no-store', signal: ctl.signal });
-        clearTimeout(t);
-        if (res.ok) {
-          var data = await res.json();
-          if (data && data.ok && data.atlas) {
-            cachedApiBase = base;
-            cachedAtlas = data;
-            return base;
-          }
-        }
-      } catch (e3) {}
+      var c = candidates[i];
+      if (!c.url || seen[c.url]) continue;
+      seen[c.url] = 1;
+      var data = await probeAtlasEndpoint(c.url, c.ms, false);
+      if (data) {
+        cachedApiBase = c.url;
+        return c.url;
+      }
     }
     return '';
+  }
+
+  function mergeContractMaps(a, b) {
+    var out = { http: {}, msg: {}, dom: {}, state: {} };
+    function mergeGroup(gName, fields) {
+      var srcA = (a && a[gName]) || {};
+      var srcB = (b && b[gName]) || {};
+      var keys = Object.keys(srcA).concat(Object.keys(srcB)).filter(function (v, i, arr) { return arr.indexOf(v) === i; }).sort();
+      keys.forEach(function (k) {
+        var entry = {};
+        fields.forEach(function (fld) {
+          var combined = ((srcA[k] && srcA[k][fld]) || []).concat((srcB[k] && srcB[k][fld]) || []);
+          var uniqSeen = {};
+          entry[fld] = combined.filter(function (ref) {
+            var sig = (ref.repo || '') + ':' + (ref.file || '') + ':' + (ref.line || 0);
+            if (uniqSeen[sig]) return false;
+            uniqSeen[sig] = 1;
+            return true;
+          });
+        });
+        out[gName][k] = entry;
+      });
+    }
+    mergeGroup('http', ['definedIn', 'calledBy']);
+    mergeGroup('msg', ['emitters', 'listeners']);
+    mergeGroup('dom', ['html', 'css', 'js']);
+    mergeGroup('state', ['writers', 'readers']);
+    return out;
+  }
+
+  function mergeRemoteAtlases(extAtlas, drvAtlas) {
+    var extFiles = (extAtlas && Array.isArray(extAtlas.files)) ? extAtlas.files.map(function (f) { return Object.assign({}, f, { repo: 'EXTOS' }); }) : [];
+    var drvFiles = (drvAtlas && Array.isArray(drvAtlas.files)) ? drvAtlas.files.map(function (f) { return Object.assign({}, f, { repo: 'DRVBOT' }); }) : [];
+
+    var byPath = {};
+    extFiles.forEach(function (f) { if (!byPath[f.path]) byPath[f.path] = {}; byPath[f.path].EXTOS = f; });
+    drvFiles.forEach(function (f) { if (!byPath[f.path]) byPath[f.path] = {}; byPath[f.path].DRVBOT = f; });
+
+    var synced = [], drifted = [], codeDrifted = [], extosOnly = [], drvbotOnly = [];
+    Object.keys(byPath).sort().forEach(function (p) {
+      var pair = byPath[p];
+      if (pair.EXTOS && pair.DRVBOT) {
+        var eSyms = (pair.EXTOS.symbols || []).join(',');
+        var dSyms = (pair.DRVBOT.symbols || []).join(',');
+        var same = pair.EXTOS.bytes === pair.DRVBOT.bytes && pair.EXTOS.lines === pair.DRVBOT.lines && eSyms === dSyms;
+        if (same) {
+          pair.EXTOS.mirrorStatus = 'MIRROR-SYNCED';
+          pair.DRVBOT.mirrorStatus = 'MIRROR-SYNCED';
+          synced.push(p);
+        } else {
+          pair.EXTOS.mirrorStatus = 'MIRROR-DRIFTED';
+          pair.DRVBOT.mirrorStatus = 'MIRROR-DRIFTED';
+          drifted.push({ path: p, extosBytes: pair.EXTOS.bytes, drvbotBytes: pair.DRVBOT.bytes, byteDiff: pair.EXTOS.bytes - pair.DRVBOT.bytes });
+          if (/\.(js|css|html)$/i.test(p)) codeDrifted.push(p);
+        }
+      } else if (pair.EXTOS) {
+        pair.EXTOS.mirrorStatus = 'EXTOS-ONLY';
+        extosOnly.push(p);
+      } else if (pair.DRVBOT) {
+        pair.DRVBOT.mirrorStatus = 'DRVBOT-ONLY';
+        drvbotOnly.push(p);
+      }
+    });
+
+    var contracts = mergeContractMaps(extAtlas.contracts, drvAtlas.contracts);
+    var allFiles = extFiles.slice().sort(function (a, b) { return a.path < b.path ? -1 : 1; })
+      .concat(drvFiles.slice().sort(function (a, b) { return a.path < b.path ? -1 : 1; }));
+
+    var lines = [];
+    lines.push('=== DUAL-REPO STATIC ATLAS (DETERMINISTIC FOLD — RENDER MERGED) ===');
+    lines.push('REPOS: EXTOS, DRVBOT');
+    lines.push('DRIFTED_MIRRORS: ' + (drifted.map(function (d) { return d.path + '(EXTOS:' + d.extosBytes + 'B/DRVBOT:' + d.drvbotBytes + 'B)'; }).join(', ') || 'none'));
+    lines.push('SYNCED_MIRRORS_COUNT: ' + synced.length);
+    lines.push('');
+
+    ['EXTOS', 'DRVBOT'].forEach(function (rName) {
+      lines.push('## REPO: ' + rName);
+      var rFiles = rName === 'EXTOS' ? extFiles : drvFiles;
+      rFiles.slice().sort(function (a, b) { return a.path < b.path ? -1 : 1; }).forEach(function (rec) {
+        var kb = (rec.bytes / 1024).toFixed(1) + 'KB';
+        var modeHint = rec.bytes > 10240 ? 'SLICE' : 'FULL';
+        var syms = (rec.symbols || []).slice(0, 18);
+        lines.push('[' + rec.repo + '] ' + rec.path + ' | ' + kb + ' (' + rec.lines + 'L, ' + modeHint + ') | ' + rec.mirrorStatus + ' | ' + rec.role + (syms.length ? ' | syms: ' + syms.join(', ') : ''));
+      });
+      lines.push('');
+    });
+
+    function uniqArr(arr) { return arr.filter(function (v, i, a) { return a.indexOf(v) === i; }); }
+    lines.push('## CROSS-BOUNDARY CONTRACTS');
+    var httpKeys = Object.keys(contracts.http).sort();
+    lines.push('HTTP_ROUTES (' + httpKeys.length + '):');
+    httpKeys.forEach(function (k) {
+      var c = contracts.http[k];
+      var def = uniqArr((c.definedIn || []).map(function (x) { return x.repo + ':' + x.file; })).slice(0, 4).join(',');
+      var cal = uniqArr((c.calledBy || []).map(function (x) { return x.repo + ':' + x.file; })).slice(0, 4).join(',');
+      lines.push('  http:' + k + ' | def=' + (def || '-') + ' | call=' + (cal || '-'));
+    });
+
+    var msgKeys = Object.keys(contracts.msg).sort();
+    lines.push('MSG_EVENTS (' + msgKeys.length + '):');
+    msgKeys.slice(0, 45).forEach(function (k) {
+      var c = contracts.msg[k];
+      var em = uniqArr((c.emitters || []).map(function (x) { return x.repo + ':' + x.file; })).slice(0, 4).join(',');
+      var li = uniqArr((c.listeners || []).map(function (x) { return x.repo + ':' + x.file; })).slice(0, 4).join(',');
+      lines.push('  msg:' + k + ' | emit=' + (em || '-') + ' | listen=' + (li || '-'));
+    });
+
+    var linkedDom = Object.keys(contracts.dom).sort().filter(function (k) {
+      var d = contracts.dom[k];
+      return ((d.html.length ? 1 : 0) + (d.css.length ? 1 : 0) + (d.js.length ? 1 : 0)) >= 2;
+    });
+    lines.push('LINKED_DOM_HOOKS (' + linkedDom.length + '):');
+    linkedDom.slice(0, 80).forEach(function (k) {
+      var d = contracts.dom[k];
+      var fls = uniqArr(d.html.concat(d.css, d.js).map(function (x) { return x.repo + ':' + x.file; })).slice(0, 5).join(',');
+      lines.push('  dom:' + k + ' | ' + fls);
+    });
+
+    var linkedState = Object.keys(contracts.state).sort().filter(function (k) {
+      var s = contracts.state[k];
+      return s.writers.length > 0 && s.readers.length > 0;
+    });
+    lines.push('SHARED_STATE_KEYS (' + linkedState.length + '):');
+    linkedState.slice(0, 60).forEach(function (k) {
+      var s = contracts.state[k];
+      var w = uniqArr(s.writers.map(function (x) { return x.repo + ':' + x.file; })).slice(0, 3).join(',');
+      var r = uniqArr(s.readers.map(function (x) { return x.repo + ':' + x.file; })).slice(0, 3).join(',');
+      lines.push('  state:' + k + ' | write=' + w + ' | read=' + r);
+    });
+
+    var atlasText = lines.join('\n');
+    return {
+      ok: true,
+      remoteMerged: true,
+      selfRepo: 'EXTOS',
+      siblingFound: true,
+      repos: ['EXTOS', 'DRVBOT'],
+      fileCount: allFiles.length,
+      atlasHash: 'merged-' + String(extAtlas.atlasHash || '').slice(0, 16) + '-' + String(drvAtlas.atlasHash || '').slice(0, 16),
+      estimatedTokens: Math.ceil(atlasText.length / 3.8),
+      mirrorReport: { synced: synced, drifted: drifted, codeDrifted: codeDrifted, extosOnly: extosOnly, drvbotOnly: drvbotOnly },
+      atlas: atlasText,
+      files: allFiles,
+      contracts: contracts,
+      contractCounts: {
+        http: httpKeys.length,
+        msg: msgKeys.length,
+        dom: Object.keys(contracts.dom).length,
+        state: Object.keys(contracts.state).length
+      }
+    };
   }
 
   function buildFallbackAtlasFromWorkspace() {
@@ -1829,23 +2008,105 @@
       cachedAtlas = buildFallbackAtlasFromWorkspace();
       return cachedAtlas;
     }
-    var res = await fetch(base + '/api/context-atlas' + (forceRefresh ? '?refresh=1' : ''), { cache: 'no-store' });
-    if (!res.ok) throw new Error('GET /api/context-atlas failed: HTTP ' + res.status);
-    cachedAtlas = await res.json();
+    var extAtlas = await probeAtlasEndpoint(base, 15000, !!forceRefresh);
+    if (!extAtlas) throw new Error('GET ' + base + '/api/context-atlas failed');
+
+    if (!extAtlas.siblingFound) {
+      var drvBase = getConfiguredDrvbotBase();
+      if (drvBase && drvBase !== base) {
+        var drvAtlas = await probeAtlasEndpoint(drvBase, 18000, !!forceRefresh);
+        if (drvAtlas && drvAtlas.ok) {
+          cachedDrvbotBase = drvBase;
+          cachedAtlas = mergeRemoteAtlases(extAtlas, drvAtlas);
+          devLog('NEURAL', 'Merged remote Render Atlases: EXTOS(' + (extAtlas.fileCount || 0) + ') + DRVBOT(' + (drvAtlas.fileCount || 0) + ') = ' + cachedAtlas.fileCount + ' files (~' + cachedAtlas.estimatedTokens + ' tok)');
+          return cachedAtlas;
+        }
+      }
+    }
+
+    cachedAtlas = extAtlas;
     return cachedAtlas;
   }
 
-  async function postContextApi(endpoint, body) {
-    var base = await resolveContextApiBase();
-    if (!base) return null;
+  async function postJsonTo(base, endpoint, body) {
     var res = await fetch(base + endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body || {}),
       cache: 'no-store'
     });
-    if (!res.ok) throw new Error('POST ' + endpoint + ' failed: HTTP ' + res.status);
+    if (!res.ok) throw new Error('POST ' + base + endpoint + ' failed: HTTP ' + res.status);
     return await res.json();
+  }
+
+  async function postContextApi(endpoint, body) {
+    var base = await resolveContextApiBase();
+    if (!base) return null;
+    var isRemoteDual = !!(cachedAtlas && cachedAtlas.remoteMerged && cachedDrvbotBase && cachedDrvbotBase !== base);
+    if (!isRemoteDual) return await postJsonTo(base, endpoint, body);
+
+    body = body || {};
+    if (endpoint === '/api/context-preview') {
+      var allTargets = Array.isArray(body.targets || body.files) ? (body.targets || body.files) : [];
+      var extT = allTargets.filter(function (t) { return String((t && t.repo) || 'EXTOS').toUpperCase() !== 'DRVBOT'; });
+      var drvT = allTargets.filter(function (t) { return String((t && t.repo) || '').toUpperCase() === 'DRVBOT'; });
+      var calls = [];
+      if (extT.length) calls.push(postJsonTo(base, endpoint, { targets: extT }));
+      if (drvT.length) calls.push(postJsonTo(cachedDrvbotBase, endpoint, { targets: drvT }));
+      var results = await Promise.all(calls);
+      var mergedPreviews = [];
+      results.forEach(function (r) { if (r && Array.isArray(r.previews)) mergedPreviews = mergedPreviews.concat(r.previews); });
+      return { ok: true, previews: mergedPreviews };
+    }
+
+    if (endpoint === '/api/context-slice') {
+      var targets = Array.isArray(body.targets) ? body.targets : [];
+      var extTargets = targets.filter(function (t) { return String((t && t.repo) || 'EXTOS').toUpperCase() !== 'DRVBOT'; });
+      var drvTargets = targets.filter(function (t) { return String((t && t.repo) || '').toUpperCase() === 'DRVBOT'; });
+      var budget = Number(body.tokenBudget) || TOKEN_BUDGET_CEILING;
+      var splitBudget = (extTargets.length && drvTargets.length) ? Math.floor(budget / 2) : budget;
+      var reqs = [];
+      if (extTargets.length) reqs.push(postJsonTo(base, endpoint, Object.assign({}, body, { targets: extTargets, tokenBudget: splitBudget })));
+      if (drvTargets.length) reqs.push(postJsonTo(cachedDrvbotBase, endpoint, Object.assign({}, body, { targets: drvTargets, tokenBudget: splitBudget })));
+      if (!reqs.length) return { ok: true, estimatedTokens: 0, tokenBudget: budget, withinBudget: true, slices: [], autoCompletedContracts: [], bundleText: '' };
+      var resList = await Promise.all(reqs);
+      var slices = [], contracts = [], texts = [], tok = 0;
+      resList.forEach(function (r) {
+        if (!r || !r.ok) return;
+        tok += Number(r.estimatedTokens || 0);
+        if (Array.isArray(r.slices)) slices = slices.concat(r.slices);
+        if (Array.isArray(r.autoCompletedContracts)) contracts = contracts.concat(r.autoCompletedContracts);
+        if (r.bundleText) texts.push(r.bundleText);
+      });
+      return {
+        ok: true,
+        remoteMerged: true,
+        estimatedTokens: tok,
+        tokenBudget: budget,
+        withinBudget: tok <= budget,
+        autoCompletedContracts: contracts.filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(),
+        slices: slices,
+        bundleText: texts.join('\n\n')
+      };
+    }
+
+    if (endpoint === '/api/context-grep') {
+      var filterRepo = String(body.repo || 'BOTH').toUpperCase();
+      var gCalls = [];
+      if (filterRepo !== 'DRVBOT') gCalls.push(postJsonTo(base, endpoint, Object.assign({}, body, { repo: 'EXTOS' })));
+      if (filterRepo !== 'EXTOS') gCalls.push(postJsonTo(cachedDrvbotBase, endpoint, Object.assign({}, body, { repo: 'DRVBOT' })));
+      var gRes = await Promise.all(gCalls);
+      var matches = [], gTexts = [], gTok = 0;
+      gRes.forEach(function (r) {
+        if (!r || !r.ok) return;
+        gTok += Number(r.estimatedTokens || 0);
+        if (Array.isArray(r.matches)) matches = matches.concat(r.matches);
+        if (r.text) gTexts.push(r.text);
+      });
+      return { ok: true, query: body.query, matchCount: matches.length, estimatedTokens: gTok, matches: matches, text: gTexts.join('\n\n') };
+    }
+
+    return await postJsonTo(base, endpoint, body);
   }
 
   /**
@@ -2226,13 +2487,45 @@
     async function submitStructured(pr) {
       var secret = '';
       try { secret = localStorage.getItem('dp-secret') || sessionStorage.getItem('dp-secret') || 'none'; } catch (e) { secret = 'none'; }
-      var r = await fetch(base + '/dev/api/apply-structured', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-dev-secret': secret },
-        body: JSON.stringify(pr),
-        cache: 'no-store'
-      });
-      return await r.json();
+      var isRemoteDual = !!(cachedAtlas && cachedAtlas.remoteMerged && cachedDrvbotBase && cachedDrvbotBase !== base);
+      if (!isRemoteDual) {
+        var r = await fetch(base + '/dev/api/apply-structured', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-dev-secret': secret },
+          body: JSON.stringify(pr),
+          cache: 'no-store'
+        });
+        return await r.json();
+      }
+      var allEdits = Array.isArray(pr.edits) ? pr.edits : [];
+      var extEdits = allEdits.filter(function (e) { return String((e && e.repo) || 'EXTOS').toUpperCase() !== 'DRVBOT'; });
+      var drvEdits = allEdits.filter(function (e) { return String((e && e.repo) || '').toUpperCase() === 'DRVBOT'; });
+      var appliedAll = [], mirrorSkipped = [];
+      if (extEdits.length) {
+        var r1 = await fetch(base + '/dev/api/apply-structured', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-dev-secret': secret },
+          body: JSON.stringify(Object.assign({}, pr, { edits: extEdits })),
+          cache: 'no-store'
+        });
+        var j1 = await r1.json();
+        if (!j1.ok) return j1;
+        appliedAll = appliedAll.concat(j1.applied || []);
+        mirrorSkipped = mirrorSkipped.concat(j1.mirrorSkippedDrifted || []);
+      }
+      if (drvEdits.length) {
+        var r2 = await fetch(cachedDrvbotBase + '/dev/api/apply-structured', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-dev-secret': secret },
+          body: JSON.stringify(Object.assign({}, pr, { edits: drvEdits })),
+          cache: 'no-store'
+        });
+        var j2 = await r2.json();
+        if (!j2.ok) return j2;
+        appliedAll = appliedAll.concat(j2.applied || []);
+        mirrorSkipped = mirrorSkipped.concat(j2.mirrorSkippedDrifted || []);
+      }
+      return { ok: true, stage: 'patched', applied: appliedAll, mirrorSkippedDrifted: mirrorSkipped, summary: pr.summary };
     }
 
     var applyRes = await submitStructured(patchResponse);
@@ -2288,6 +2581,7 @@
     compileIntent: compileIntent,
     retrieveContextBundle: retrieveContextBundle,
     runFromCompiled: runFromCompiled,
-    run: runNeuralPatchPipeline
+    run: runNeuralPatchPipeline,
+    getEndpoints: function () { return { extos: cachedApiBase || DEFAULT_EXTOS_RENDER_URL, drvbot: cachedDrvbotBase || getConfiguredDrvbotBase() }; }
   };
 })();

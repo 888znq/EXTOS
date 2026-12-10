@@ -1897,9 +1897,22 @@ function makeHandler(SECRET) {
     }
     if (pathname.indexOf('/dev/api/') !== 0) return false;
     const name = pathname.slice(9);
-    if (req.method === 'OPTIONS' && req.headers.origin && String(req.headers.origin).indexOf('chrome-extension://') === 0 && loopback(req)) {
+    const origin = req.headers.origin;
+    const isTrustedCrossOrigin = (function () {
+      if (!origin) return false;
+      try {
+        const ou = new URL(origin);
+        if (ou.host === req.headers.host) return true;
+        if (ou.protocol === 'chrome-extension:' && (loopback(req) || ALLOW_REMOTE)) return true;
+        if (ALLOW_REMOTE && (ou.host === 'extos-cloud-888znq.onrender.com' || ou.host === 'drvbot-bridge-888znq.onrender.com')) return true;
+        const extra = String(process.env.DEV_TRUSTED_ORIGINS || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+        if (extra.indexOf(origin) >= 0 || extra.indexOf(ou.host) >= 0) return true;
+      } catch (e) { /* ignore */ }
+      return false;
+    })();
+    if (req.method === 'OPTIONS' && isTrustedCrossOrigin) {
       res.writeHead(204, {
-        'Access-Control-Allow-Origin': req.headers.origin,
+        'Access-Control-Allow-Origin': origin,
         'Access-Control-Allow-Methods': 'POST, OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type, x-dev-secret'
       });
@@ -1907,16 +1920,12 @@ function makeHandler(SECRET) {
       return true;
     }
     if (req.method !== 'POST' || !routes[name]) { send(res, 404, { ok: false, error: 'Not found' }); return true; }
-    const origin = req.headers.origin;
     if (origin) {
-      let oh = '', op = '';
-      try { const ou = new URL(origin); oh = ou.host; op = ou.protocol; } catch (e) { /* ignore */ }
-      const allowedExtOrigin = op === 'chrome-extension:' && loopback(req);
-      if (allowedExtOrigin) {
+      if (isTrustedCrossOrigin) {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
         res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-dev-secret');
-      } else if (oh !== req.headers.host) {
+      } else {
         send(res, 403, { ok: false, error: 'Cross-origin request refused' });
         return true;
       }
