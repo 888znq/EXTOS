@@ -36,15 +36,15 @@
       try { tok = (localStorage.getItem('split-view:bot-gh-token') || localStorage.getItem('split-view:gh-token') || '').trim(); } catch (e) {}
       for (let page = 1; page <= 10; page++) {
         const hdr = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
-        let url = 'https://api.github.com/users/' + GH_USER + '/repos?per_page=100&page=' + page;
+        let url = 'https://api.github.com/users/' + GH_USER + '/repos?per_page=100&sort=updated&page=' + page;
         if (tok) {
           hdr.Authorization = 'Bearer ' + tok;
-          url = 'https://api.github.com/user/repos?per_page=100&affiliation=owner&page=' + page;
+          url = 'https://api.github.com/user/repos?per_page=100&affiliation=owner,collaborator,organization_member&sort=updated&page=' + page;
         }
         let res = await fetch(url, { headers: hdr, cache: 'no-store' });
         if (!res.ok && tok && (res.status === 401 || res.status === 403)) {
           tok = '';
-          res = await fetch('https://api.github.com/users/' + GH_USER + '/repos?per_page=100&page=' + page, { cache: 'no-store' });
+          res = await fetch('https://api.github.com/users/' + GH_USER + '/repos?per_page=100&sort=updated&page=' + page, { cache: 'no-store' });
         }
         if (!res.ok) throw new Error('GitHub ' + res.status);
         const list = await res.json();
@@ -53,7 +53,7 @@
         if (list.length < 100) break;
       }
       if (window.UniversalRepo && typeof window.UniversalRepo.ingestGithubRepos === 'function') {
-        window.UniversalRepo.ingestGithubRepos(all);
+        window.UniversalRepo.ingestGithubRepos(all, !!tok);
       }
       // Only repos with GitHub Pages enabled
       return all.filter(function (r) {

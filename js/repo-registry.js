@@ -29,6 +29,12 @@
   var promptsByRepo = {};
   var syncingRepo = {};
   var selectedId = '__auto__';
+  var SYNC_MIN_GAP_MS = 25000;
+  var SYNC_POLL_MS = 90000;
+  var lastRegistrySyncAt = 0;
+  var lastTokenUsed = '';
+  var syncRegPromise = null;
+  var initialSyncDone = false;
 
   var loopState = {
     repoId: '',
@@ -72,6 +78,23 @@
   function getGhToken() {
     try {
       return (localStorage.getItem('split-view:bot-gh-token') || localStorage.getItem('split-view:gh-token') || '').trim();
+    } catch (e) { return ''; }
+  }
+
+  async function fetchCloudGhToken() {
+    var base = fbBase();
+    if (!base) return '';
+    try {
+      var res = await fetch(base + '/splitView/keys.json', { cache: 'no-store' });
+      if (!res.ok) return '';
+      var obj = await res.json();
+      var k = (obj && typeof (obj.ghToken || obj.token) === 'string') ? String(obj.ghToken || obj.token).trim() : '';
+      if (k) {
+        try {
+          if (!localStorage.getItem('split-view:bot-gh-token')) localStorage.setItem('split-view:bot-gh-token', k);
+        } catch (e2) {}
+      }
+      return k;
     } catch (e) { return ''; }
   }
 
@@ -169,15 +192,32 @@
     };
   }
 
-  function ingestGithubRepos(list) {
+  function ingestGithubRepos(list, pruneMissing) {
     if (!Array.isArray(list)) return;
+    var prevIds = Object.keys(registry);
+    var seenIds = {};
+    var addedNames = [];
     list.forEach(function (r) {
       var rec = classifyRepo(r);
-      if (rec) registry[rec.id] = rec;
+      if (!rec) return;
+      seenIds[rec.id] = true;
+      if (!registry[rec.id]) addedNames.push(rec.name);
+      registry[rec.id] = rec;
     });
+    if (pruneMissing && list.length > 0) {
+      Object.keys(registry).forEach(function (id) {
+        if (id === '888znq/EXTOS' || id === '888znq/DRVBOT') return;
+        if (seenIds[id] || overrides[id]) return;
+        delete registry[id];
+      });
+    }
     ensureDefaults();
     saveRegistry();
     refreshAllTargetSelects();
+    if (initialSyncDone && prevIds.length > 0 && addedNames.length > 0) {
+      toast('\u2728 Synced new repo(s): ' + addedNames.slice(0, 3).join(', ') + (addedNames.length > 3 ? ' +' + (addedNames.length - 3) : ''), 3200);
+    }
+    initialSyncDone = true;
   }
 
   async function loadOverridesFromFirebase() {
@@ -195,6 +235,17 @@
           if (registry[normK]) {
             if (data[k].renderUrl) { registry[normK].url = normUrl(data[k].renderUrl); registry[normK].kind = 'render'; }
             if (data[k].branch) registry[normK].branch = data[k].branch;
+          } else if (/^[\w.-]+\/[\w.-]+$/.test(normK)) {
+            var parts = normK.split('/');
+            var synth = classifyRepo({
+              owner: { login: parts[0] },
+              name: parts[1],
+              default_branch: data[k].branch || 'main',
+              homepage: data[k].renderUrl || data[k].url || '',
+              has_pages: !!data[k].hasPages,
+              private: !!data[k].private
+            });
+            if (synth) registry[synth.id] = synth;
           }
         }
       });
@@ -224,31 +275,60 @@
   }
 
   async function syncRegistry(force) {
-    await loadOverridesFromFirebase();
-    var tok = getGhToken();
-    var all = [];
-    try {
-      for (var page = 1; page <= 3; page++) {
-        var url = tok
-          ? ('https://api.github.com/user/repos?per_page=100&affiliation=owner&sort=updated&page=' + page)
-          : ('https://api.github.com/users/' + GH_OWNER + '/repos?per_page=100&sort=updated&page=' + page);
-        var hdr = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
-        if (tok) hdr.Authorization = 'Bearer ' + tok;
-        var res = await fetch(url, { headers: hdr, cache: 'no-store' });
-        if (!res.ok) break;
-        var list = await res.json();
-        if (!Array.isArray(list)) break;
-        all = all.concat(list);
-        if (list.length < 100) break;
-      }
-      if (all.length) {
-        ingestGithubRepos(all);
-        ulog('SYNC', 'UniversalRepo discovered ' + Object.keys(registry).length + ' repo(s)');
-      }
-    } catch (e) {
-      if (force) toast('\u26A0 Repo discovery offline', 2500);
+    if (syncRegPromise) return syncRegPromise;
+    var curTok = getGhToken();
+    var tokenChanged = curTok !== lastTokenUsed;
+    if (!force && !tokenChanged && lastRegistrySyncAt && (Date.now() - lastRegistrySyncAt < SYNC_MIN_GAP_MS)) {
+      return listRepos();
     }
-    return listRepos();
+    syncRegPromise = (async function () {
+      await loadOverridesFromFirebase();
+      var tok = getGhToken();
+      if (!tok) tok = await fetchCloudGhToken();
+      var usedAuth = !!tok;
+      var all = [];
+      try {
+        for (var page = 1; page <= 5; page++) {
+          var url = tok
+            ? ('https://api.github.com/user/repos?per_page=100&affiliation=owner,collaborator,organization_member&sort=updated&page=' + page)
+            : ('https://api.github.com/users/' + GH_OWNER + '/repos?per_page=100&sort=updated&page=' + page);
+          var hdr = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+          if (tok) hdr.Authorization = 'Bearer ' + tok;
+          var res = await fetch(url, { headers: hdr, cache: 'no-store' });
+          if (!res.ok && tok && (res.status === 401 || res.status === 403)) {
+            tok = '';
+            usedAuth = false;
+            res = await fetch('https://api.github.com/users/' + GH_OWNER + '/repos?per_page=100&sort=updated&page=' + page, {
+              headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+              cache: 'no-store'
+            });
+          }
+          if (!res.ok) break;
+          var list = await res.json();
+          if (!Array.isArray(list)) break;
+          all = all.concat(list);
+          if (list.length < 100) break;
+        }
+        lastRegistrySyncAt = Date.now();
+        lastTokenUsed = tok;
+        if (all.length) {
+          ingestGithubRepos(all, usedAuth);
+          ulog('SYNC', 'UniversalRepo discovered ' + Object.keys(registry).length + ' repo(s)');
+          if (force) toast('\u21BB Synced ' + Object.keys(registry).length + ' repo(s)', 2200);
+        } else if (force) {
+          refreshAllTargetSelects();
+          toast('\u21BB Repo list up to date (' + Object.keys(registry).length + ')', 2000);
+        }
+      } catch (e) {
+        if (force) toast('\u26A0 Repo discovery offline', 2500);
+      }
+      return listRepos();
+    })();
+    try {
+      return await syncRegPromise;
+    } finally {
+      syncRegPromise = null;
+    }
   }
 
   function listRepos() {
@@ -432,13 +512,22 @@
       kind: autoHit ? autoHit.kind : 'extos'
     }];
     listRepos().forEach(function (r) {
-      var tag = r.kind === 'gh-pages' ? ' [Pages]' : (r.kind === 'render' ? ' [Render]' : (r.kind === 'extos' ? ' [OS]' : ''));
+      var tag = r.kind === 'gh-pages' ? ' [Pages]'
+        : (r.kind === 'render' ? ' [Render]'
+        : (r.kind === 'extos' ? ' [OS]'
+        : (r.kind === 'web' ? ' [Web]' : '')));
       opts.push({
         id: r.id,
         label: r.name + tag,
         short: r.name.slice(0, 6).toUpperCase(),
         kind: r.kind
       });
+    });
+    opts.push({
+      id: '__sync_repos__',
+      label: '\u21BB Sync GitHub Repos',
+      short: 'SYNC',
+      kind: 'action'
     });
     return opts;
   }
@@ -1172,14 +1261,19 @@
   function populateSelect(sel) {
     if (!sel) return;
     var opts = getTargetOptions();
-    sel.textContent = '';
-    opts.forEach(function (o) {
-      var opt = document.createElement('option');
-      opt.value = o.id;
-      opt.textContent = o.label;
-      sel.appendChild(opt);
-    });
-    sel.value = opts.some(function (o) { return o.id === selectedId; }) ? selectedId : '__auto__';
+    var sig = opts.map(function (o) { return o.id + '|' + o.label; }).join('\n');
+    if (sel._optSig !== sig) {
+      sel.textContent = '';
+      opts.forEach(function (o) {
+        var opt = document.createElement('option');
+        opt.value = o.id;
+        opt.textContent = o.label;
+        sel.appendChild(opt);
+      });
+      sel._optSig = sig;
+    }
+    var want = opts.some(function (o) { return o.id === selectedId && o.id !== '__sync_repos__'; }) ? selectedId : '__auto__';
+    if (sel.value !== want) sel.value = want;
   }
 
   function refreshAllTargetSelects() {
@@ -1205,7 +1299,14 @@
     devSelEl.id = 'dev-repo-select';
     devSelEl.title = 'Active Target Repo (Right-click to link a Render URL)';
     devSelEl.setAttribute('aria-label', 'Target Repository');
+    devSelEl.addEventListener('pointerdown', function () { syncRegistry(false); });
+    devSelEl.addEventListener('focus', function () { syncRegistry(false); });
     devSelEl.addEventListener('change', function () {
+      if (devSelEl.value === '__sync_repos__') {
+        populateSelect(devSelEl);
+        syncRegistry(true);
+        return;
+      }
       setSelectedId(devSelEl.value);
       var r = resolveTarget(selectedId);
       toast('\uD83C\uDFAF Target: ' + (selectedId === '__auto__' ? ('AUTO -> ' + r.name) : r.name) + ' (' + r.kind + ')', 2200);
@@ -1227,6 +1328,16 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountDevRepoSelector);
   else mountDevRepoSelector();
   setTimeout(function () { syncRegistry(false); }, 1200);
+  setInterval(function () { if (!document.hidden) syncRegistry(false); }, SYNC_POLL_MS);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) syncRegistry(false);
+  });
+  window.addEventListener('focus', function () { syncRegistry(false); });
+  window.addEventListener('storage', function (ev) {
+    if (!ev || !ev.key) return;
+    if (ev.key === 'split-view:bot-gh-token' || ev.key === 'split-view:gh-token') syncRegistry(true);
+    else if (ev.key === LS_REG || ev.key === LS_OVERRIDES) { loadSaved(); refreshAllTargetSelects(); }
+  });
 
   window.UniversalRepo = {
     list: listRepos,

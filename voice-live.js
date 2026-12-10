@@ -427,12 +427,29 @@
     hudTargetSel = document.createElement('select');
     hudTargetSel.className = 'lh-target';
     hudTargetSel.setAttribute('aria-label', 'Switch target repository');
+    function triggerDropdownRepoSync() {
+      if (window.UniversalRepo && typeof window.UniversalRepo.syncRegistry === 'function') {
+        window.UniversalRepo.syncRegistry(false).catch(function () {});
+      }
+    }
+    hudTargetSel.addEventListener('pointerdown', triggerDropdownRepoSync);
+    hudTargetSel.addEventListener('focus', triggerDropdownRepoSync);
     hudTargetSel.addEventListener('change', function () {
-      var prev = activeTarget;
+      var prev = activeTarget || (window.UniversalRepo ? window.UniversalRepo.getSelectedId() : '__auto__');
       var next = hudTargetSel.value || '__auto__';
+      if (next === '__sync_repos__') {
+        hudTargetSel.value = prev;
+        if (window.UniversalRepo && typeof window.UniversalRepo.syncRegistry === 'function') {
+          window.UniversalRepo.syncRegistry(true).catch(function () {});
+        }
+        return;
+      }
       if (prev && hooks && hooks.sendPaneState) hooks.sendPaneState(prev, 'idle');
       activeTarget = next;
       if (hooks && hooks.setTarget) hooks.setTarget(next);
+      if (window.UniversalRepo && typeof window.UniversalRepo.setSelectedId === 'function' && window.UniversalRepo.getSelectedId() !== next) {
+        window.UniversalRepo.setSelectedId(next);
+      }
       if (activeTarget && hooks && hooks.sendPaneState) hooks.sendPaneState(activeTarget, state);
       paintHud();
     });
@@ -522,25 +539,37 @@
   function paintHud() {
     if (!hud) return;
     hud.setAttribute('data-st', state);
-    if (hudTargetSel && hooks && hooks.getTargetList) {
-      var list = hooks.getTargetList() || [];
-      hudTargetSel.textContent = '';
-      list.forEach(function (it) {
-        var o = document.createElement('option');
-        o.value = it.id;
-        o.textContent = it.label;
-        hudTargetSel.appendChild(o);
-      });
-      var wantVal = activeTarget || (window.UniversalRepo ? window.UniversalRepo.getSelectedId() : '__auto__');
-      hudTargetSel.value = list.some(function (it) { return it.id === wantVal; }) ? wantVal : '__auto__';
+    var wantVal = activeTarget || (window.UniversalRepo ? window.UniversalRepo.getSelectedId() : '__auto__');
+    if (hudTargetSel) {
+      var list = (window.UniversalRepo && typeof window.UniversalRepo.getTargetOptions === 'function')
+        ? window.UniversalRepo.getTargetOptions()
+        : ((hooks && hooks.getTargetList) ? (hooks.getTargetList() || []) : []);
+      var sig = list.map(function (it) { return it.id + '|' + it.label; }).join('\n');
+      if (hudTargetSel._optSig !== sig) {
+        hudTargetSel.textContent = '';
+        list.forEach(function (it) {
+          var o = document.createElement('option');
+          o.value = it.id;
+          o.textContent = it.label;
+          hudTargetSel.appendChild(o);
+        });
+        hudTargetSel._optSig = sig;
+      }
+      var selVal = list.some(function (it) { return it.id === wantVal && it.id !== '__sync_repos__'; }) ? wantVal : '__auto__';
+      if (hudTargetSel.value !== selVal) hudTargetSel.value = selVal;
     }
-    var lbl = hooks && hooks.getTargetLabel ? hooks.getTargetLabel(activeTarget) : 'EXT OS';
-    var isExt = /^ext\s*os$/i.test(lbl);
-    var isBot = /drvbot|bot\s*\/dev/i.test(lbl);
+    var resolvedRec = (window.UniversalRepo && typeof window.UniversalRepo.resolveTarget === 'function')
+      ? window.UniversalRepo.resolveTarget(wantVal)
+      : null;
+    var lbl = resolvedRec
+      ? (resolvedRec.kind === 'extos' ? 'EXT OS' : resolvedRec.name)
+      : (hooks && hooks.getTargetLabel ? hooks.getTargetLabel(activeTarget) : 'EXT OS');
+    var isExt = resolvedRec ? resolvedRec.kind === 'extos' : /^ext\s*os$/i.test(lbl);
+    var isBot = resolvedRec ? (resolvedRec.name.toUpperCase() === 'DRVBOT') : /drvbot|bot\s*\/dev/i.test(lbl);
     var short = isExt ? 'EXT' : (isBot ? 'BOT' : String(lbl || 'APP').slice(0, 6).toUpperCase());
     hudTargetBtn.setAttribute('data-tgt', isExt ? 'ext' : (isBot ? 'bot' : 'app'));
     if (hudTargetLbl) hudTargetLbl.textContent = short;
-    hudTargetBtn.title = 'Target Repo: ' + lbl + ' (tap to pick any repo)';
+    hudTargetBtn.title = 'Target Repo: ' + lbl + ' (tap to pick or sync any repo)';
     hudTargetBtn.setAttribute('aria-label', hudTargetBtn.title);
     hudMuteBtn.classList.toggle('lh-muted', muted);
     hudMuteBtn.textContent = muted ? ICON_MUTED : ICON_UNMUTED;
@@ -1003,6 +1032,9 @@
     setupDone = false;
     muted = false;
     activeTarget = targetPaneKey || (window.UniversalRepo ? window.UniversalRepo.getSelectedId() : '');
+    if (window.UniversalRepo && typeof window.UniversalRepo.syncRegistry === 'function') {
+      window.UniversalRepo.syncRegistry(false).catch(function () {});
+    }
     setState('connecting');
 
     try {
