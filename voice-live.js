@@ -106,14 +106,14 @@
 
   // Dynamic ~100-token Live Telemetry Snapshot (injected ONLY in dynamic user turn, NEVER in systemInstruction)
   function captureLiveTelemetrySnapshot() {
+    var rec = window.UniversalRepo ? window.UniversalRepo.resolveTarget(activeTarget) : null;
     var targetLbl = hooks && hooks.getTargetLabel ? hooks.getTargetLabel(activeTarget) : '';
-    var activeRepo = 'AMBIGUOUS (EXTOS dual-repo shell — hosts both EXTOS & DRVBOT)';
-    if (activeTarget === '__drvbot__' || (activeTarget && /drvbot|bot/i.test(targetLbl))) {
-      activeRepo = 'DRVBOT';
-    } else if (activeTarget && /ext/i.test(targetLbl)) {
-      activeRepo = 'EXTOS';
+    var activeRepo = rec ? rec.name : 'EXTOS';
+    if (!rec) {
+      if (activeTarget === '__drvbot__' || (activeTarget && /drvbot|bot/i.test(targetLbl))) activeRepo = 'DRVBOT';
+      else if (activeTarget && /ext/i.test(targetLbl)) activeRepo = 'EXTOS';
     }
-    var activePane = activeTarget || (window.focusKey || 'pane-main');
+    var activePane = activeTarget || (typeof focusKey !== 'undefined' && focusKey) || 'pane-main';
     var focusedFile = '';
     try {
       var ins = document.getElementById('dev-instruction');
@@ -124,6 +124,9 @@
     } catch (e) {}
     return {
       activeRepo: activeRepo,
+      activeRepoId: rec ? rec.id : '888znq/EXTOS',
+      activeRepoKind: rec ? rec.kind : 'extos',
+      activeRepoUrl: rec ? (rec.url || '') : '',
       activeTabOrPane: String(activePane).slice(0, 40),
       visibleSurface: detectVisibleSurface(),
       focusedFile: focusedFile || 'none',
@@ -225,6 +228,7 @@
   var hudTargetBtn = null;
   var hudTargetIcon = null;
   var hudTargetLbl = null;
+  var hudTargetSel = null;
   var hudMuteBtn = null;
   var micSlot = null;
   var discoveredList = [];
@@ -354,7 +358,10 @@
       '#ext-voice-bar .lv-target .lv-tgt-lbl{font-size:11px;font-weight:700;letter-spacing:0.4px;line-height:1;white-space:nowrap;}',
       '#ext-voice-bar .lv-target[data-tgt="ext"]{background:#4dd2ff;border-color:#4dd2ff;color:#000432;}',
       '#ext-voice-bar .lv-target[data-tgt="bot"]{background:#ff9f1c;border-color:#ff9f1c;color:#000432;}',
-      '#ext-voice-bar .lv-target[data-tgt="ext"]:hover,#ext-voice-bar .lv-target[data-tgt="bot"]:hover{filter:brightness(1.1);}',
+      '#ext-voice-bar .lv-target[data-tgt="app"]{background:#00ff85;border-color:#00ff85;color:#000432;}',
+      '#ext-voice-bar .lv-target[data-tgt="ext"]:hover,#ext-voice-bar .lv-target[data-tgt="bot"]:hover,#ext-voice-bar .lv-target[data-tgt="app"]:hover{filter:brightness(1.1);}',
+      '#ext-voice-bar select.lh-target{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;border-radius:16px;opacity:0;cursor:pointer;font-size:15px;}',
+      '#ext-voice-bar select.lh-target option{background:#000432;color:#ffffff;}',
       /* the model picker is an invisible native select laid over the brain icon */
       '#ext-voice-bar select.lh-model{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;',
       'border-radius:50%;opacity:0;cursor:pointer;font-size:16px;}',
@@ -411,25 +418,30 @@
     });
     hudModelWrap.appendChild(hudModelSel);
 
-    hudTargetBtn = iconButton(ICON_TARGET, 'Switch prompt target (Bot /dev or EXT OS)', 'lv-live-only lv-target');
+    hudTargetBtn = iconButton(ICON_TARGET, 'Switch target repository (AUTO, EXTOS, DRVBOT, or any GitHub/Render app)', 'lv-live-only lv-target');
     hudTargetBtn.textContent = '';
     hudTargetIcon = document.createElement('span');
     hudTargetIcon.textContent = ICON_TARGET;
     hudTargetLbl = document.createElement('span');
     hudTargetLbl.className = 'lv-tgt-lbl';
+    hudTargetSel = document.createElement('select');
+    hudTargetSel.className = 'lh-target';
+    hudTargetSel.setAttribute('aria-label', 'Switch target repository');
+    hudTargetSel.addEventListener('change', function () {
+      var prev = activeTarget;
+      var next = hudTargetSel.value || '__auto__';
+      if (prev && hooks && hooks.sendPaneState) hooks.sendPaneState(prev, 'idle');
+      activeTarget = next;
+      if (hooks && hooks.setTarget) hooks.setTarget(next);
+      if (activeTarget && hooks && hooks.sendPaneState) hooks.sendPaneState(activeTarget, state);
+      paintHud();
+    });
     hudTargetBtn.appendChild(hudTargetIcon);
     hudTargetBtn.appendChild(hudTargetLbl);
-    hudTargetBtn.addEventListener('click', function () {
-      if (hooks && hooks.toggleTarget) {
-        var prev = activeTarget;
-        var next = hooks.toggleTarget(activeTarget);
-        if (next !== prev) {
-          if (prev && hooks.sendPaneState) hooks.sendPaneState(prev, 'idle');
-          activeTarget = next;
-          if (activeTarget && hooks.sendPaneState) hooks.sendPaneState(activeTarget, state);
-          paintHud();
-        }
-      }
+    hudTargetBtn.appendChild(hudTargetSel);
+    window.addEventListener('extos-repo-registry-updated', function () {
+      if (window.UniversalRepo) activeTarget = window.UniversalRepo.getSelectedId();
+      paintHud();
     });
 
     hudMuteBtn = iconButton(ICON_UNMUTED, 'Mute microphone', 'lv-live-only');
@@ -510,11 +522,25 @@
   function paintHud() {
     if (!hud) return;
     hud.setAttribute('data-st', state);
+    if (hudTargetSel && hooks && hooks.getTargetList) {
+      var list = hooks.getTargetList() || [];
+      hudTargetSel.textContent = '';
+      list.forEach(function (it) {
+        var o = document.createElement('option');
+        o.value = it.id;
+        o.textContent = it.label;
+        hudTargetSel.appendChild(o);
+      });
+      var wantVal = activeTarget || (window.UniversalRepo ? window.UniversalRepo.getSelectedId() : '__auto__');
+      hudTargetSel.value = list.some(function (it) { return it.id === wantVal; }) ? wantVal : '__auto__';
+    }
     var lbl = hooks && hooks.getTargetLabel ? hooks.getTargetLabel(activeTarget) : 'EXT OS';
-    var short = /ext/i.test(lbl) ? 'EXT' : (/bot|dev/i.test(lbl) ? 'BOT' : String(lbl || '?').slice(0, 4).toUpperCase());
-    hudTargetBtn.setAttribute('data-tgt', /ext/i.test(lbl) ? 'ext' : 'bot');
+    var isExt = /^ext\s*os$/i.test(lbl);
+    var isBot = /drvbot|bot\s*\/dev/i.test(lbl);
+    var short = isExt ? 'EXT' : (isBot ? 'BOT' : String(lbl || 'APP').slice(0, 6).toUpperCase());
+    hudTargetBtn.setAttribute('data-tgt', isExt ? 'ext' : (isBot ? 'bot' : 'app'));
     if (hudTargetLbl) hudTargetLbl.textContent = short;
-    hudTargetBtn.title = 'Prompt target: ' + lbl + ' (tap to switch)';
+    hudTargetBtn.title = 'Target Repo: ' + lbl + ' (tap to pick any repo)';
     hudTargetBtn.setAttribute('aria-label', hudTargetBtn.title);
     hudMuteBtn.classList.toggle('lh-muted', muted);
     hudMuteBtn.textContent = muted ? ICON_MUTED : ICON_UNMUTED;
@@ -976,7 +1002,7 @@
     manualClose = false;
     setupDone = false;
     muted = false;
-    activeTarget = targetPaneKey || '';
+    activeTarget = targetPaneKey || (window.UniversalRepo ? window.UniversalRepo.getSelectedId() : '');
     setState('connecting');
 
     try {

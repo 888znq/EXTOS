@@ -1904,7 +1904,7 @@ function makeHandler(SECRET) {
         const ou = new URL(origin);
         if (ou.host === req.headers.host) return true;
         if (ou.protocol === 'chrome-extension:' && (loopback(req) || ALLOW_REMOTE)) return true;
-        if (ALLOW_REMOTE && (ou.host === 'extos-cloud-888znq.onrender.com' || ou.host === 'drvbot-bridge-888znq.onrender.com')) return true;
+        if (ALLOW_REMOTE && (/^[a-z0-9-]+\.onrender\.com$/i.test(ou.host) || ou.host === '888znq.github.io')) return true;
         const extra = String(process.env.DEV_TRUSTED_ORIGINS || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
         if (extra.indexOf(origin) >= 0 || extra.indexOf(ou.host) >= 0) return true;
       } catch (e) { /* ignore */ }

@@ -119,7 +119,7 @@
       window.addEventListener('message', function (e) {
       const d = e.data;
       if (!d || typeof d !== 'object') return;
-      if (window.__botNutsActive === true) return;
+      if (window.__botNutsActive === true || window.__uniLoopRepo) return;
       if (!paneFromSource(e.source)) return;
       if (d.aiStreaming === true) {
         if (devNuts && devNutsTimer) {
@@ -685,8 +685,30 @@
           toast: devToast,
           errPopup: devErrPopup,
           log: devLog,
-          getTargetLabel: function (k) { return k === '__drvbot__' ? 'DRVBOT' : (k ? 'Bot /dev' : 'EXT OS'); },
+          getTargetList: function () {
+            return window.UniversalRepo ? window.UniversalRepo.getTargetOptions() : [];
+          },
+          setTarget: function (id) {
+            if (window.UniversalRepo) window.UniversalRepo.setSelectedId(id);
+          },
+          getTargetLabel: function (k) {
+            if (window.UniversalRepo) {
+              var rec = window.UniversalRepo.resolveTarget(k);
+              if (rec) return rec.name;
+            }
+            return k === '__drvbot__' ? 'DRVBOT' : (k ? 'Bot /dev' : 'EXT OS');
+          },
           toggleTarget: function (k) {
+            if (window.UniversalRepo) {
+              var list = window.UniversalRepo.getTargetOptions();
+              if (list.length > 1) {
+                var cur = k || window.UniversalRepo.getSelectedId();
+                var idx = list.findIndex(function (x) { return x.id === cur; });
+                var next = list[(idx + 1) % list.length].id;
+                window.UniversalRepo.setSelectedId(next);
+                return next;
+              }
+            }
             if (k) return '';
             return botPaneVisible() ? window.__botPaneKey : (window.BotRepo ? '__drvbot__' : '');
           },
@@ -694,10 +716,12 @@
             var w = paneWin(k);
             if (w) { try { w.postMessage({ extVoiceState: st }, '*'); } catch (e) {} }
           },
-                  writePrompt: function (k, text) {
-            if (window.BotRepo && (k === '__drvbot__' || window.BotRepo.isActive())) {
-              window.BotRepo.setPrompt(text);
-              devToast('\u26A1 Prompt written to Direct Bot bar', 2400);
+          writePrompt: function (k, text) {
+            var rec = window.UniversalRepo ? window.UniversalRepo.resolveTarget(k) : null;
+            if (rec && rec.kind !== 'extos') {
+              window.UniversalRepo.setPrompt(rec.id, text);
+              if (rec.name.toUpperCase() === 'DRVBOT' && window.BotRepo) window.BotRepo.setPrompt(text);
+              devToast('\u26A1 Prompt written for ' + rec.name, 2400);
               return;
             }
             var w = paneWin(k);
@@ -710,9 +734,10 @@
             devToast('\uD83D\uDCDD Prompt written to EXT OS input', 2400);
           },
           triggerPayload: function (k, optPrompt) {
-            if (window.BotRepo && (k === '__drvbot__' || window.BotRepo.isActive())) {
-              window.BotRepo.runLoop(optPrompt || '');
-              devToast('\u26A1 Direct Bot Loop started (0ms RAM)', 2400);
+            var rec = window.UniversalRepo ? window.UniversalRepo.resolveTarget(k) : null;
+            if (rec && rec.kind !== 'extos') {
+              window.UniversalRepo.runLoop(rec.id, optPrompt || '');
+              devToast('\u26A1 Universal Patch Loop started (' + rec.name + ')', 2400);
               return;
             }
             var w = paneWin(k);

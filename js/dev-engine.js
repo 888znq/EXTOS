@@ -850,6 +850,11 @@
     else devToast('🚀 Direct payload' + countTxt + ' copied!');
   }
   async function devPayloadClick() {
+    if (window.UniversalRepo && typeof window.UniversalRepo.shouldInterceptPayload === 'function' && window.UniversalRepo.shouldInterceptPayload()) {
+      var boxU = $('dev-instruction');
+      await window.UniversalRepo.runActiveLoop((boxU ? boxU.value : '').trim());
+      return;
+    }
     if (devBusy) return;
     devBusy = true;
     try {
@@ -2386,7 +2391,11 @@
       ? window.ExtGeminiLive.captureLiveTelemetrySnapshot()
       : { activeRepo: 'EXTOS', activeTabOrPane: 'main', visibleSurface: 'dev-ui', focusedFile: 'none', recentErrors: [] });
 
-    var atlas = await fetchContextAtlas(!!opts.refreshAtlas);
+    var uniRec = (window.UniversalRepo && telemetry && telemetry.activeRepoId) ? window.UniversalRepo.resolveTarget(telemetry.activeRepoId) : null;
+    var isThirdRepo = !!(uniRec && uniRec.kind !== 'extos' && uniRec.name.toUpperCase() !== 'DRVBOT');
+    var atlas = isThirdRepo
+      ? await window.UniversalRepo.getRepoAtlas(uniRec.id, !!opts.refreshAtlas)
+      : await fetchContextAtlas(!!opts.refreshAtlas);
 
     // STRICT IMPLICIT CACHING: staticSystemPrefix is byte-identical across turns (zero dynamic data!)
     var staticSystemPrefix = NEURAL_INTENT_COMPILER_SYSTEM_PROMPT + '\n\n' + atlas.atlas;
@@ -2403,22 +2412,29 @@
     var res = await callGeminiCached('COMPILER', staticSystemPrefix, dynamicUserTurn, COMPILER_RESPONSE_SCHEMA);
     var ir = res.json;
 
-    // Deterministic Drifted-Mirror Disambiguation Safety Guard:
-    // If any candidate target is a code-drifted mirror AND speech did not name EXTOS or DRVBOT explicitly, force clarification.
-    var driftedList = (atlas && atlas.mirrorReport && Array.isArray(atlas.mirrorReport.codeDrifted))
-      ? atlas.mirrorReport.codeDrifted
-      : ['devpatch.js', 'server.js', 'settings.js', 'public/js/chart.js', 'public/js/control-bar.js', 'public/css/app.css'];
-    var explicitRepoInSpeech = /\b(extos|drvbot|both\s+repos?|chrome\s+extension|trading\s+bot)\b/i.test(normalizedSpeech);
-    var explicitDeicticWithLockedPane = /\b(this|here|current)\b/i.test(normalizedSpeech) && (telemetry.activeRepo === 'EXTOS' || telemetry.activeRepo === 'DRVBOT');
-    if (!explicitRepoInSpeech && !explicitDeicticWithLockedPane && Array.isArray(ir.candidate_targets)) {
-      var driftedHit = ir.candidate_targets.find(function (t) {
-        var f = String((t && t.file) || '').replace(/\\/g, '/').replace(/^\.?\//, '');
-        return driftedList.indexOf(f) >= 0;
-      });
-      if (driftedHit && (ir.confidence >= 0.75 || !ir.clarifyQuestion)) {
-        ir.target_repo = 'AMBIGUOUS';
-        ir.confidence = Math.min(Number(ir.confidence) || 0.5, 0.55);
-        ir.clarifyQuestion = 'Should I edit ' + driftedHit.file.split('/').pop() + ' in EXTOS or DRVBOT?';
+    if (isThirdRepo) {
+      ir.target_repo = uniRec.name;
+      if (ir.clarifyQuestion && /extos.*drvbot|drvbot.*extos/i.test(String(ir.clarifyQuestion))) {
+        ir.clarifyQuestion = null;
+        ir.confidence = Math.max(Number(ir.confidence) || 0.85, 0.85);
+      }
+    } else {
+      // Deterministic Drifted-Mirror Disambiguation Safety Guard (EXTOS <-> DRVBOT only)
+      var driftedList = (atlas && atlas.mirrorReport && Array.isArray(atlas.mirrorReport.codeDrifted))
+        ? atlas.mirrorReport.codeDrifted
+        : ['devpatch.js', 'server.js', 'settings.js', 'public/js/chart.js', 'public/js/control-bar.js', 'public/css/app.css'];
+      var explicitRepoInSpeech = /\b(extos|drvbot|both\s+repos?|chrome\s+extension|trading\s+bot)\b/i.test(normalizedSpeech);
+      var explicitDeicticWithLockedPane = /\b(this|here|current)\b/i.test(normalizedSpeech) && (telemetry.activeRepo === 'EXTOS' || telemetry.activeRepo === 'DRVBOT');
+      if (!explicitRepoInSpeech && !explicitDeicticWithLockedPane && Array.isArray(ir.candidate_targets)) {
+        var driftedHit = ir.candidate_targets.find(function (t) {
+          var f = String((t && t.file) || '').replace(/\\/g, '/').replace(/^\.?\//, '');
+          return driftedList.indexOf(f) >= 0;
+        });
+        if (driftedHit && (ir.confidence >= 0.75 || !ir.clarifyQuestion)) {
+          ir.target_repo = 'AMBIGUOUS';
+          ir.confidence = Math.min(Number(ir.confidence) || 0.5, 0.55);
+          ir.clarifyQuestion = 'Should I edit ' + driftedHit.file.split('/').pop() + ' in EXTOS or DRVBOT?';
+        }
       }
     }
 

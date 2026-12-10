@@ -223,7 +223,7 @@
 
       var gh = String((cloud && cloud.ghToken) || '').trim();
       var gm = String((cloud && cloud.geminiKey) || '').trim();
-      var repo = String((cloud && cloud.drvbotRepo) || '888znq/DRVBOT').trim() || '888znq/DRVBOT';
+      var repo = String((cloud && (cloud.drvbotRepo || cloud.repo)) || '888znq/DRVBOT').trim() || '888znq/DRVBOT';
       var branch = String((cloud && cloud.branch) || 'main').trim() || 'main';
       var fbOk = !!(gh && gm && (!expected || (gh === expected.ghToken && gm === expected.geminiKey)));
 
@@ -589,7 +589,7 @@
     var allPaths = botEditablePaths();
     var sel = (Array.isArray(explicitPaths) && explicitPaths.length) ? botSortPaths(explicitPaths) : selectBotFiles(instruction);
     var blocks = sel.map(function (fp) {
-      return (TOK_FILE_OPEN + fp + TOK_FILE_CLOSE + '\n' + String(files[fp] || '')) + '\n\nIMPORTANT: Immediately after the closing triple-backtick fence of your patch, output only the single line ===END_PATCH=== so the patch applies immediately.';
+      return TOK_FILE_OPEN + fp + TOK_FILE_CLOSE + '\n' + String(files[fp] || '');
     });
     var rest = allPaths.filter(function (fp) { return sel.indexOf(fp) < 0; });
     var restNote = rest.length
@@ -601,7 +601,8 @@
       TOK_FILE_OPEN + '<path>' + TOK_FILE_CLOSE + '\n<OLD>\n' + TOK_SPLIT + '\n<NEW>\n' +
       'Separate multiple blocks with ' + TOK_BLOCK + '.\n\n' +
       'REQUEST: ' + instruction + '\n\n' +
-      blocks.join('\n\n') + restNote
+      blocks.join('\n\n') + restNote +
+      '\n\nIMPORTANT: Immediately after the closing triple-backtick fence of your patch, output only the single line ===END_PATCH=== so the patch applies immediately.'
     );
   }
 

@@ -20,7 +20,7 @@ body{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:6px;height:100vh
 <script>
 let prev = null, lr = 0, br = 0, np = 29;
 const f = n => Number(n).toLocaleString();
-const esc = s => String(s).replace(/&/g, '&').replace(/</g, '<');
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const dur = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm ' + (s % 60) + 's'; };
 const ln = (k, v) => '<div><span class=dim>' + k + '</span> ' + v + '</div>';
 function fit() {

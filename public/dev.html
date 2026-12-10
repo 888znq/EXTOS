@@ -133,7 +133,7 @@
   <div class="kh"><span>&#128273; Bot GitHub Token &amp; Repo</span><button id="kClose" class="kx" type="button">&#10005;</button></div>
   <label><span>GitHub Token (contents: write)</span><input id="kTok" type="password" placeholder="github_pat_... (blank = keep saved)" autocomplete="off" spellcheck="false"></label>
   <div class="kr">
-    <label><span>Bot Repo (owner/repo)</span><input id="kRepo" type="text" placeholder="888znq/FFT" autocomplete="off" spellcheck="false"></label>
+    <label><span>Bot Repo (owner/repo)</span><input id="kRepo" type="text" placeholder="888znq/DRVBOT" autocomplete="off" spellcheck="false"></label>
     <label><span>Branch</span><input id="kBranch" type="text" placeholder="main" autocomplete="off" spellcheck="false"></label>
   </div>
   <div class="ka">
@@ -464,7 +464,7 @@
     kp.classList.add('show');
     var r = await api('keys', { action: 'get' });
     if (r && r.ok && r.gh) {
-      $('kRepo').value = r.gh.repo || '888znq/FFT';
+      $('kRepo').value = r.gh.repo || '888znq/DRVBOT';
       $('kBranch').value = r.gh.branch || 'main';
       $('kTok').value = '';
       $('kTok').placeholder = r.gh.hasToken ? ('Saved: ' + (r.gh.tokenHint || '****') + ' (enter new to replace)') : 'github_pat_...';
