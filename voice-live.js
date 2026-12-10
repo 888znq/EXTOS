@@ -2,6 +2,11 @@
 (function () {
   'use strict';
 
+  // The mic now lives in the permanent bottom voice bar (built below).
+  // js/dev-engine.js checks this flag and, when it is set, skips its old
+  // "mount the mic in the top toolbar" routine. voice-live.js loads first.
+  window.__extTopbarMicInit = true;
+
     var KEY_LS = 'split-view:gemini-voice-key';
   var MODEL_LS = 'split-view:gemini-voice-model';
   var GEMINI4_PROBES = [
@@ -87,6 +92,7 @@
   var hudTargetBtn = null;
   var hudMuteBtn = null;
   var hudPromptEl = null;
+  var micSlot = null;
   var discoveredList = [];
 
     function log(kind, msg) { if (hooks && hooks.log) hooks.log(kind, msg); }
@@ -158,37 +164,69 @@
     toast('\uD83D\uDD11 Voice API key updated', 2500);
   }
 
-      function ensureHud() {
-      if (hud) return;
-      var st = document.createElement('style');
+    function ensureHud() {
+    if (hud) return;
+
+    var css = [
+      /* the bar is a normal flex child of #frame, so the panes above it are shortened
+         and nothing is covered. It is always on screen, edge to edge. */
+      '#ext-voice-bar{flex:0 0 auto;position:relative;z-index:60;display:flex;align-items:center;gap:8px;',
+      'width:100%;height:44px;min-height:44px;margin:0;padding:0 8px;box-sizing:border-box;overflow:hidden;',
+      'background:var(--app-bg,#000432);color:#d8dee6;border:0;border-top:1px solid rgba(255,255,255,0.35);',
+      'font:12px system-ui,-apple-system,"Segoe UI",sans-serif;}',
+      /* fallback if #frame is missing: dock to the bottom edge of the window */
+      '#ext-voice-bar.lv-fixed{position:fixed;left:0;right:0;bottom:0;z-index:2147483550;',
+      'padding-bottom:env(safe-area-inset-bottom,0px);height:calc(44px + env(safe-area-inset-bottom,0px));}',
+      '#ext-voice-bar .lv-mic-slot{flex:0 0 auto;display:flex;align-items:center;}',
+      '#ext-voice-bar .lv-mic{position:static!important;transform:none!important;display:inline-flex!important;',
+      'align-items:center;justify-content:center;flex:0 0 auto;width:34px!important;height:34px!important;',
+      'min-width:34px!important;margin:0!important;padding:0!important;border:1px solid rgba(255,255,255,0.6)!important;',
+      'border-radius:50%!important;background:transparent!important;color:#ffffff!important;font-size:17px!important;',
+      'line-height:1!important;opacity:1!important;visibility:visible!important;box-shadow:none!important;cursor:pointer;',
+      '-webkit-tap-highlight-color:transparent;}',
+      '#ext-voice-bar .lv-mic:hover{background:rgba(255,255,255,0.16)!important;}',
+      '#ext-voice-bar .lv-mic.dv-rec{background:#ff2d55!important;border-color:#ff2d55!important;animation:lvPulse 0.8s ease-in-out infinite alternate;}',
+      '#ext-voice-bar .lv-mic.dv-wait{background:#ffd400!important;border-color:#ffd400!important;color:#000432!important;}',
+      '#ext-voice-bar .lv-mic.dv-speak{background:#00ff85!important;border-color:#00ff85!important;color:#000432!important;animation:lvPulse 0.6s ease-in-out infinite alternate;}',
+      '@keyframes lvPulse{from{opacity:1}to{opacity:0.65}}',
+      '#ext-voice-bar .lh-dot{width:10px;height:10px;border-radius:50%;flex:0 0 10px;background:#6b7280;}',
+      '#ext-voice-bar[data-st="connecting"] .lh-dot{background:#ffd400;}',
+      '#ext-voice-bar[data-st="live"] .lh-dot{background:#ff2d55;box-shadow:0 0 8px #ff2d55;}',
+      '#ext-voice-bar[data-st="speaking"] .lh-dot{background:#00ff85;box-shadow:0 0 8px #00ff85;}',
+      '#ext-voice-bar .lh-st{flex:1 1 70px;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '#ext-voice-bar .lh-prompt{flex:2 1 0;min-width:0;display:none;padding:5px 10px;border-radius:999px;background:rgba(255,255,255,0.10);',
+      'font:11px ui-monospace,Menlo,Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '#ext-voice-bar .lv-ctl{flex:0 1 auto;min-width:0;display:flex;align-items:center;gap:6px;overflow-x:auto;',
+      'scrollbar-width:none;-ms-overflow-style:none;}',
+      '#ext-voice-bar .lv-ctl::-webkit-scrollbar{display:none;}',
+      '#ext-voice-bar[data-st="idle"] .lv-live-only{display:none;}',
+      '#ext-voice-bar .lv-ctl button{flex:0 0 auto;height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(255,255,255,0.7);',
+      'background:transparent;color:#ffffff;font:600 11px system-ui,sans-serif;cursor:pointer;white-space:nowrap;}',
+      '#ext-voice-bar .lv-ctl button:hover{background:rgba(255,255,255,0.16);}',
+      '#ext-voice-bar .lv-ctl button.lh-end{border-color:#ff4d4d;color:#ff9c9c;}',
+      '#ext-voice-bar .lv-ctl button.lh-muted{background:#ffd400;color:#000432;border-color:#ffd400;}',
+      '#ext-voice-bar select.lh-model{flex:0 1 150px;min-width:80px;max-width:170px;height:28px;padding:0 6px;border-radius:999px;',
+      'border:1px solid rgba(255,255,255,0.65);background:#000432;color:#ffffff;font:600 11px system-ui,sans-serif;cursor:pointer;outline:none;}',
+      '#ext-voice-bar select.lh-model option{background:#000432;color:#ffffff;}',
+      '@media (max-width:700px){#ext-voice-bar .lh-prompt{display:none!important;}#ext-voice-bar select.lh-model{display:none;}}'
+    ].join('');
+    var st = document.getElementById('ext-live-hud-style');
+    if (!st) {
+      st = document.createElement('style');
       st.id = 'ext-live-hud-style';
-      st.textContent =
-        '#ext-live-hud{position:fixed;left:50%;bottom:240px;transform:translateX(-50%);z-index:2147483550;' +
-        'width:min(540px,calc(100vw - 16px));box-sizing:border-box;padding:8px 12px;border-radius:14px;' +
-        'background:#000432;color:#ffffff;border:1px solid #ffffff;box-shadow:0 10px 28px rgba(0,0,0,0.55);' +
-        'font:12px system-ui,-apple-system,"Segoe UI",sans-serif;display:none;flex-direction:column;gap:6px;}' +
-        '#ext-live-hud.show{display:flex;}' +
-        '#ext-live-hud .lh-row{display:flex;align-items:center;gap:8px;min-width:0;}' +
-      '#ext-live-hud .lh-dot{width:10px;height:10px;border-radius:50%;flex:0 0 10px;background:#ffd400;}' +
-      '#ext-live-hud[data-st="live"] .lh-dot{background:#ff2d55;box-shadow:0 0 8px #ff2d55;}' +
-      '#ext-live-hud[data-st="speaking"] .lh-dot{background:#00ff85;box-shadow:0 0 8px #00ff85;}' +
-      '#ext-live-hud .lh-st{flex:1 1 auto;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}' +
-      '#ext-live-hud button{flex:0 0 auto;height:26px;padding:0 10px;border-radius:999px;border:1px solid #ffffff;' +
-      'background:transparent;color:#ffffff;font:600 11px system-ui,sans-serif;cursor:pointer;}' +
-      '#ext-live-hud button:hover{background:rgba(255,255,255,0.16);}' +
-      '#ext-live-hud button.lh-end{border-color:#ff4d4d;color:#ff9c9c;}' +
-            '#ext-live-hud button.lh-muted{background:#ffd400;color:#000432;border-color:#ffd400;}' +
-        '#ext-live-hud select.lh-model{flex:0 1 150px;min-width:80px;max-width:170px;height:26px;padding:0 6px;border-radius:999px;' +
-        'border:1px solid rgba(255,255,255,0.65);background:#000432;color:#ffffff;font:600 11px system-ui,sans-serif;cursor:pointer;outline:none;}' +
-        '#ext-live-hud select.lh-model option{background:#000432;color:#ffffff;}' +
-        '#ext-live-hud .lh-prompt{padding:5px 8px;border-radius:8px;background:rgba(255,255,255,0.10);' +
-        'font:11px/1.35 ui-monospace,Menlo,Consolas,monospace;max-height:70px;overflow:auto;white-space:pre-wrap;word-break:break-word;display:none;}';
       document.head.appendChild(st);
+    }
+    st.textContent = css;
 
     hud = document.createElement('div');
-    hud.id = 'ext-live-hud';
-    var row = document.createElement('div');
-    row.className = 'lh-row';
+    hud.id = 'ext-voice-bar';
+    hud.setAttribute('role', 'toolbar');
+    hud.setAttribute('aria-label', 'Gemini Live voice bar');
+    hud.setAttribute('data-st', 'idle');
+
+    // slot the mic button is moved into (see adoptMicButton)
+    micSlot = document.createElement('div');
+    micSlot.className = 'lv-mic-slot';
 
     hudDot = document.createElement('span');
     hudDot.className = 'lh-dot';
@@ -196,6 +234,9 @@
     hudStatus = document.createElement('span');
     hudStatus.className = 'lh-st';
     hudStatus.textContent = 'Gemini Live';
+
+    hudPromptEl = document.createElement('div');
+    hudPromptEl.className = 'lh-prompt';
 
     hudTargetBtn = document.createElement('button');
     hudTargetBtn.type = 'button';
@@ -232,37 +273,63 @@
     endBtn.textContent = '\u23F9 End';
     endBtn.addEventListener('click', function () { stop('Ended Gemini Live'); });
 
-        hudModelSel = document.createElement('select');
-      hudModelSel.className = 'lh-model';
-      hudModelSel.title = 'Active Gemini Live model (select to switch)';
-      hudModelSel.addEventListener('change', function () {
-        var val = hudModelSel.value || '';
-        try {
-          if (val) localStorage.setItem(MODEL_LS, val);
-          else localStorage.removeItem(MODEL_LS);
-        } catch (e) {}
-        if (state !== 'idle') {
-          var keepTarget = activeTarget;
-          stop();
-          start(keepTarget);
-        }
-      });
+    hudModelSel = document.createElement('select');
+    hudModelSel.className = 'lh-model';
+    hudModelSel.title = 'Active Gemini Live model (select to switch)';
+    hudModelSel.addEventListener('change', function () {
+      var val = hudModelSel.value || '';
+      try {
+        if (val) localStorage.setItem(MODEL_LS, val);
+        else localStorage.removeItem(MODEL_LS);
+      } catch (e) {}
+      if (state !== 'idle') {
+        var keepTarget = activeTarget;
+        stop();
+        start(keepTarget);
+      }
+    });
 
-      row.appendChild(hudDot);
-      row.appendChild(hudStatus);
-      row.appendChild(hudModelSel);
-      row.appendChild(hudTargetBtn);
-      row.appendChild(hudMuteBtn);
-      row.appendChild(payBtn);
-      row.appendChild(endBtn);
+    // controls that only make sense during a live session are hidden while idle
+    var ctl = document.createElement('div');
+    ctl.className = 'lv-ctl lv-live-only';
+    [hudModelSel, hudTargetBtn, hudMuteBtn, payBtn, endBtn].forEach(function (el) { ctl.appendChild(el); });
 
-      hudPromptEl = document.createElement('div');
-      hudPromptEl.className = 'lh-prompt';
+    hud.appendChild(micSlot);
+    hud.appendChild(hudDot);
+    hud.appendChild(hudStatus);
+    hud.appendChild(hudPromptEl);
+    hud.appendChild(ctl);
 
-      hud.appendChild(row);
-      hud.appendChild(hudPromptEl);
+    // Reserve real space: a normal child at the bottom of the app frame, so the
+    // panes above it shrink instead of being covered.
+    var frame = document.getElementById('frame');
+    if (frame) {
+      frame.appendChild(hud);
+    } else {
+      hud.classList.add('lv-fixed');
       document.body.appendChild(hud);
+      try { document.body.style.paddingBottom = 'calc(44px + env(safe-area-inset-bottom, 0px))'; } catch (e) {}
     }
+    // let the pane layout re-measure now that its container got shorter
+    setTimeout(function () {
+      try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+    }, 0);
+  }
+
+  // Move the mic button out of the top toolbar into the voice bar.
+  function adoptMicButton() {
+    ensureHud();
+    var b = hooks && hooks.button;
+    if (!b || !micSlot) return;
+    b.classList.remove('dev-btn', 'dv-x', 'ext-topbar-mic', 'ext-float-mic', 'ext-dragging');
+    b.classList.add('lv-mic');
+    b.style.removeProperty('left');
+    b.style.removeProperty('top');
+    b.style.removeProperty('right');
+    b.style.removeProperty('bottom');
+    b.style.removeProperty('transform');
+    if (b.parentNode !== micSlot) micSlot.appendChild(b);
+  }
 
     function fillModelSelect(list, connectedKey) {
       if (!hudModelSel) return;
@@ -289,16 +356,16 @@
 
     function paintHud() {
       if (!hud) return;
-      hud.classList.toggle('show', state !== 'idle');
       hud.setAttribute('data-st', state);
       var lbl = hooks && hooks.getTargetLabel ? hooks.getTargetLabel(activeTarget) : 'EXT OS';
       hudTargetBtn.textContent = lbl;
       hudMuteBtn.classList.toggle('lh-muted', muted);
       hudMuteBtn.textContent = muted ? 'Muted' : 'Mute';
       var shortM = activeModel ? activeModel.replace(/^models\//, '') : 'Gemini Live';
-      if (state === 'connecting') hudStatus.textContent = 'Connecting Gemini Live...';
+      if (state === 'idle') hudStatus.textContent = 'Gemini Live \u2014 tap \uD83C\uDFA4 to talk';
+      else if (state === 'connecting') hudStatus.textContent = 'Connecting Gemini Live...';
       else if (state === 'speaking') hudStatus.textContent = shortM + ' speaking...';
-      else if (state === 'live') hudStatus.textContent = muted ? (shortM + ' (Muted)') : (shortM + ' — Listening');
+      else if (state === 'live') hudStatus.textContent = muted ? (shortM + ' (Muted)') : (shortM + ' \u2014 Listening');
     }
 
   function setState(st) {
@@ -724,7 +791,7 @@
   }
 
   window.ExtGeminiLive = {
-    init: function (h) { hooks = h; },
+    init: function (h) { hooks = h; adoptMicButton(); paintHud(); },
     toggle: toggle,
     stop: stop,
     updateKey: promptUpdateKey,
