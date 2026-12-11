@@ -1096,3 +1096,152 @@ html body .bm-bubble, html body .bm-dlg, html body .bm-menu, html body .bm-mgr, 
   color: #d8dee6 !important;
 }
 html body .bm-btn.primary, #frame .bb-selbtn { color: #13201c !important; }
+
+/* VIBRANT NEUMORPHIC PALETTE: indigo base, cyan / pink / amber accents, raised + pressed surfaces */
+:root {
+  --nm-base: color-mix(in srgb, var(--app-bg) 30%, #5b4bff);
+  --nm-light: color-mix(in srgb, var(--nm-base) 78%, #ffffff);
+  --nm-dark: color-mix(in srgb, var(--nm-base) 52%, #000000);
+  --nm-accent: #22e5ff;
+  --nm-accent2: #ff3d9a;
+  --nm-warm: #ffc83d;
+  --neon-green: var(--nm-accent);
+  --neon-green-dim: rgba(34, 229, 255, 0.45);
+  --neon-green-soft: rgba(34, 229, 255, 0.16);
+  --ap-strip: color-mix(in srgb, var(--nm-base) 86%, #000000);
+  --ap-bar: var(--nm-base);
+  --ap-omni: color-mix(in srgb, var(--nm-base) 80%, #000000);
+  --ap-hover: color-mix(in srgb, var(--nm-base) 82%, #ffffff);
+  --nm-raise: 5px 5px 12px var(--nm-dark), -4px -4px 10px var(--nm-light);
+  --nm-raise-sm: 2px 2px 5px var(--nm-dark), -2px -2px 5px var(--nm-light);
+  --nm-press: inset 3px 3px 7px var(--nm-dark), inset -3px -3px 7px var(--nm-light);
+}
+html, body { background: var(--ap-strip) !important; }
+#frame {
+  --cr-bar: var(--ap-bar);
+  --cr-omni: var(--ap-omni);
+  --cr-text: #f4f1ff;
+  --cr-icon: var(--nm-accent);
+  background: var(--ap-strip) !important;
+}
+#frame .cr-strip { background: var(--ap-strip) !important; border-color: var(--ap-strip) !important; }
+#frame #tabBar .bb-tab {
+  background: var(--ap-bar) !important;
+  color: rgba(244, 241, 255, 0.86) !important;
+  border-radius: 10px 10px 0 0 !important;
+  margin: 3px 2px 0 0 !important;
+  height: 31px !important;
+  box-shadow: var(--nm-raise-sm) !important;
+}
+#frame #tabBar .bb-tab:hover { background: var(--ap-hover) !important; color: #ffffff !important; }
+#frame #tabBar .bb-tab.active,
+#frame #tabBar .bb-tab.active:hover {
+  background: var(--ap-bar) !important;
+  color: var(--nm-accent) !important;
+  box-shadow: var(--nm-press), inset 0 -3px 0 var(--nm-accent) !important;
+}
+#frame .bb-tab-new {
+  background: var(--ap-bar) !important;
+  border-radius: 50% !important;
+  box-shadow: var(--nm-raise-sm) !important;
+  color: var(--nm-accent) !important;
+}
+#frame .bb-tab-new:hover { background: var(--ap-hover) !important; }
+#frame #taskbarMain {
+  background: var(--ap-bar) !important;
+  box-shadow: 0 6px 12px -4px var(--nm-dark), inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+}
+#frame #taskbarMain .bb-half > .bb-btn {
+  background: var(--ap-bar) !important;
+  border-radius: 50% !important;
+  box-shadow: var(--nm-raise-sm) !important;
+  color: var(--nm-accent) !important;
+}
+#frame #taskbarMain .bb-half > .bb-btn:hover {
+  background: var(--ap-hover) !important;
+  color: #ffffff !important;
+}
+#frame #taskbarMain .bb-half > .bb-btn:active { box-shadow: var(--nm-press) !important; }
+#frame #taskbarMain .bb-omni,
+#frame #taskbarMain .bb-omni:hover {
+  background: var(--ap-omni) !important;
+  border: 0 !important;
+  border-radius: 999px !important;
+  box-shadow: var(--nm-press) !important;
+}
+#frame #taskbarMain .bb-omni:focus-within {
+  background: var(--ap-omni) !important;
+  box-shadow: var(--nm-press), 0 0 0 2px var(--nm-accent) !important;
+}
+#frame #taskbarMain .bb-omni input { color: #f4f1ff !important; }
+#frame #taskbarMain .bb-omni input::placeholder { color: rgba(244, 241, 255, 0.6) !important; }
+#frame #taskbarMain .bb-omni .bb-btn { color: var(--nm-accent) !important; }
+#frame #bmBar {
+  background: var(--ap-bar) !important;
+  border-bottom: 1px solid var(--neon-green-dim) !important;
+  box-shadow: 0 4px 10px -4px var(--nm-dark) !important;
+}
+#frame #bmBar .bb-mark { color: #f4f1ff !important; }
+.pane-bar {
+  background: var(--ap-bar) !important;
+  border-top: 0 !important;
+  box-shadow: 0 -3px 8px -3px var(--nm-dark), inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
+}
+.pane.focus .pane-bar {
+  background: var(--ap-bar) !important;
+  box-shadow: inset 0 3px 0 var(--nm-accent), 0 -3px 8px -3px var(--nm-dark) !important;
+}
+.mgr-card, .tile-menu, .sp-pop,
+.bb-sugg, #frame #cxPanel, #dev-toast, .fs-toast, .th-toast, .type-peek,
+html body .bm-bubble, html body .bm-dlg, html body .bm-menu, html body .bm-mgr, html body .bm-top {
+  background: var(--nm-base) !important;
+  color: #f4f1ff !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: var(--nm-raise) !important;
+}
+.bb-sugg .bb-sg:hover,
+.bb-sugg .bb-sg.sel { background: var(--neon-green-soft); }
+.mgr-tile {
+  background: var(--nm-base) !important;
+  border: 0 !important;
+  border-radius: 16px !important;
+  color: #f4f1ff !important;
+  box-shadow: var(--nm-raise) !important;
+}
+.mgr-tile:hover { background: var(--ap-hover) !important; color: #ffffff !important; }
+.mgr-tile:active,
+.mgr-tile.is-active,
+.mgr-tile.is-active:hover {
+  background: var(--nm-base) !important;
+  color: var(--nm-accent) !important;
+  box-shadow: var(--nm-press) !important;
+}
+.mgr .mgr-fab,
+.mgr .mgr-fab:hover {
+  background: var(--nm-base) !important;
+  color: var(--nm-accent) !important;
+  border: 0 !important;
+  border-radius: 50% !important;
+  box-shadow: var(--nm-raise-sm) !important;
+}
+.mgr .mgr-fab:active { box-shadow: var(--nm-press) !important; }
+html body .bm-btn { border-color: var(--nm-accent) !important; color: var(--nm-accent) !important; }
+html body .bm-btn.primary, #frame .bb-selbtn {
+  background: var(--nm-accent) !important;
+  border-color: var(--nm-accent) !important;
+  color: #0b1033 !important;
+  box-shadow: var(--nm-raise-sm) !important;
+}
+.ext-topbar-mic {
+  background: var(--nm-base) !important;
+  border-radius: 50% !important;
+  color: var(--nm-accent) !important;
+  box-shadow: var(--nm-raise-sm) !important;
+}
+.ext-topbar-mic:hover { background: var(--ap-hover) !important; color: #ffffff !important; }
+.ext-topbar-mic.live,
+.ext-topbar-mic.on {
+  background: var(--nm-accent2) !important;
+  color: #ffffff !important;
+  box-shadow: var(--nm-press), 0 0 10px rgba(255, 61, 154, 0.6) !important;
+}
