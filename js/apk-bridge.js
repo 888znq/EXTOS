@@ -519,7 +519,10 @@
     return out;
   }
 
-  function clearLoop() {
+  function clearLoop(reason) {
+    if (loop.repo || window.__apkLoopRepo) {
+      logLocal('LOOP', (loop.repo || window.__apkLoopRepo) + ' -> IDLE (' + (reason || 'done') + ')', reason && reason !== 'done' ? 'warn' : 'ok');
+    }
     loop.repo = '';
     loop.busy = false;
     loop.attempt = 1;
@@ -792,10 +795,14 @@
         loop.busy = false;
         render();
         if (res.ok && res.data && res.data.ok && res.data.prompt) {
-          sendToAiPane(appendNutsContract(res.data.prompt));
+          var deltaSent = sendToAiPane(appendNutsContract(res.data.prompt));
+          logLocal('LOOP', 'delta sent (' + mentions.join(', ') + ') -> ok=' + deltaSent, deltaSent ? 'ok' : 'err');
+          if (!deltaSent) clearLoop('delta_send_failed');
         } else {
-          flash('APK DELTA', (res.data && res.data.error) || 'Delta payload failed', 'err', 3600);
-          clearLoop();
+          var dErr = (res.data && res.data.error) || 'Delta payload failed';
+          logLocal('LOOP', 'delta payload error: ' + dErr, 'err');
+          flash('APK DELTA', dErr, 'err', 3600);
+          clearLoop('delta_payload_failed');
         }
       } catch (err) {
         flash('APK DELTA', err.message, 'err', 3600);
@@ -816,8 +823,9 @@
       return;
     }
 
+    logLocal('LOOP', 'no patch or @file in reply (' + fullReply.length + ' chars)', 'warn');
     flash('APK', 'AI reply had no ===SPLIT===/===BLOCK===/===DELETE=== patch', 'warn', 3800);
-    clearLoop();
+    clearLoop('no_patch_or_files');
   }
 
   window.addEventListener('message', async function (e) {
@@ -830,8 +838,9 @@
 
     if (activeLoopRepo && typeof d.aiError === 'string' && d.aiError) {
       clearAutoPatchTimer();
+      logLocal('LOOP', 'aiError: ' + d.aiError, 'err');
       flash('APK AI', 'AI error: ' + d.aiError.slice(0, 90), 'err', 4500);
-      clearLoop();
+      clearLoop('ai_error');
       return;
     }
 
