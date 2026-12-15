@@ -1303,6 +1303,7 @@
           window.__aiPaneKey = pane.key;
           if (!window.__aiReadyPanes) window.__aiReadyPanes = {};
           window.__aiReadyPanes[pane.key] = { site: data.aiSite || '', ts: Date.now() };
+          if (window.__apkLoopRepo || window.__uniLoopRepo) return;
           visibleKeys().map(function (k) { return panes[k]; }).forEach(function (o) {
             if (o && o !== pane && o.view && o.view.contentWindow) {
               try { o.view.contentWindow.postMessage({ aiStreaming: true, aiSite: data.aiSite || '' }, '*'); } catch (e) {}
@@ -1311,6 +1312,7 @@
           return;
         }
     if (typeof data.aiError === 'string' && data.aiError) {
+      if (window.__apkLoopRepo || window.__uniLoopRepo) return;
       if (typeof devToast === 'function') devToast('⚠️ AI pane: ' + data.aiError, 5000);
       visibleKeys().map(function (k) { return panes[k]; }).forEach(function (o) {
         if (o && o !== pane && o.view && o.view.contentWindow) {
@@ -1361,6 +1363,7 @@
                             window.__aiPaneKey = pane.key;
                             if (!window.__aiReadyPanes) window.__aiReadyPanes = {};
                             window.__aiReadyPanes[pane.key] = { site: data.aiSite || '', ts: Date.now() };
+                            if (window.__apkLoopRepo || window.__uniLoopRepo) return;
                           }
                           if (!fromAi && window.AI_AUTO_PASTE !== true && data.nuts !== true) return; // tool -> AI auto-paste is OFF: you paste into the AI yourself
                           if (!fromAi && data.sendToAI.length > 120000) {
