@@ -21,6 +21,8 @@
   var TEXT_EXT = /\.(js|mjs|cjs|ts|tsx|jsx|html|htm|css|json|md|txt|yml|yaml|svg|xml|gradle|kt|java|py|sh|ps1)$/i;
   var SKIP_PATH = /(^|\/)(node_modules|\.git|dist|build|backups|pull_backups|_to_delete|\.devpatch)\/|package-lock\.json$/i;
   var PROTECTED_RE = /^(devpatch\.js|supervisor\.js|public\/dev\.html|package-lock\.json|config\.js)$/i;
+  var APK_REPOS = { 'selfpatch-apk': true, 'ptt-apk': true };
+  var EXCLUDED_REPOS = { 'pttapk': true };
 
   var registry = {};
   var overrides = {};
@@ -145,6 +147,22 @@
       registry['888znq/FFTBOT'].url = fftUrl;
       registry['888znq/FFTBOT'].kind = 'render';
     }
+    Object.keys(registry).forEach(function (k) {
+      var nm = (registry[k] && registry[k].name) ? String(registry[k].name).toLowerCase() : '';
+      if (EXCLUDED_REPOS[nm]) delete registry[k];
+    });
+    ['selfpatch-apk', 'ptt-apk'].forEach(function (apkName) {
+      var fullId = GH_OWNER + '/' + apkName;
+      if (!registry[fullId]) {
+        registry[fullId] = {
+          id: fullId, owner: GH_OWNER, name: apkName, branch: 'main',
+          kind: 'apk', url: '', private: true, hasContextApi: false
+        };
+      } else {
+        registry[fullId].kind = 'apk';
+        registry[fullId].url = '';
+      }
+    });
   }
 
   function normUrl(u) {
@@ -164,6 +182,7 @@
     if (!raw || !raw.name) return null;
     var owner = (raw.owner && raw.owner.login) || GH_OWNER;
     var name = String(raw.name);
+    if (EXCLUDED_REPOS[name.toLowerCase()]) return null;
     var full = owner + '/' + name;
     var ov = overrides[full] || {};
     var up = name.toUpperCase();
@@ -180,6 +199,9 @@
     } else if (up === 'FFTBOT') {
       kind = 'render';
       url = home || 'https://fftbot-ofa6.onrender.com';
+    } else if (APK_REPOS[name.toLowerCase()]) {
+      kind = 'apk';
+      url = '';
     } else if (home && /onrender\.com/i.test(home)) {
       kind = 'render';
       url = home;
@@ -220,7 +242,7 @@
     });
     if (pruneMissing && list.length > 0) {
       Object.keys(registry).forEach(function (id) {
-        if (id === '888znq/EXTOS' || id === '888znq/DRVBOT' || id === '888znq/FFTBOT') return;
+        if (id === '888znq/EXTOS' || id === '888znq/DRVBOT' || id === '888znq/FFTBOT' || id === '888znq/selfpatch-apk' || id === '888znq/ptt-apk') return;
         if (seenIds[id] || overrides[id]) return;
         delete registry[id];
       });
@@ -352,6 +374,7 @@
         if (x.name.toUpperCase() === 'EXTOS') return 0;
         if (x.name.toUpperCase() === 'DRVBOT') return 1;
         if (x.name.toUpperCase() === 'FFTBOT') return 1;
+        if (x.kind === 'apk') return 2;
         if (x.kind === 'render') return 2;
         if (x.kind === 'gh-pages') return 3;
         if (x.name.toUpperCase() === 'THN') return 9;
@@ -509,13 +532,14 @@
     try { localStorage.setItem(LS_ACTIVE, selectedId); } catch (e) {}
     refreshAllTargetSelects();
     var resolved = resolveTarget(selectedId);
-    if (next !== '__auto__' && resolved && resolved.kind !== 'extos') {
+    if (next !== '__auto__' && resolved && resolved.kind !== 'extos' && resolved.kind !== 'apk') {
       if (resolved.url) openRepoInPane(resolved);
       else toast('\u26A0 No live URL for ' + resolved.name + ' - right-click the repo dropdown to link one', 4500);
     }
-    if (resolved && resolved.kind !== 'extos') {
+    if (resolved && resolved.kind !== 'extos' && resolved.kind !== 'apk') {
       syncRepo(resolved.id, false).catch(function () {});
     }
+    try { window.dispatchEvent(new CustomEvent('extos-target-changed', { detail: { selectedId: selectedId, repo: resolved } })); } catch (e) {}
     return selectedId;
   }
 
@@ -528,10 +552,11 @@
       kind: autoHit ? autoHit.kind : 'extos'
     }];
     listRepos().forEach(function (r) {
-      var tag = r.kind === 'gh-pages' ? ' [Pages]'
+      var tag = r.kind === 'apk' ? ' [APK]'
+        : (r.kind === 'gh-pages' ? ' [Pages]'
         : (r.kind === 'render' ? ' [Render]'
         : (r.kind === 'extos' ? ' [OS]'
-        : (r.kind === 'web' ? ' [Web]' : '')));
+        : (r.kind === 'web' ? ' [Web]' : ''))));
       opts.push({
         id: r.id,
         label: r.name + tag,
@@ -1190,6 +1215,13 @@
       var ins = document.getElementById('dev-instruction');
       if (ins && promptText) ins.value = promptText;
       return window.devPayloadClick();
+    }
+    if (rec.kind === 'apk') {
+      if (window.ApkBridge && typeof window.ApkBridge.runLoop === 'function') {
+        return window.ApkBridge.runLoop(rec.name, promptText || '');
+      }
+      toast('\u26A0 APK Bridge not loaded', 3500);
+      return false;
     }
     if (loopState.busy) { toast('\u23F3 Patch already running...', 2000); return false; }
     var q = String(promptText || promptsByRepo[rec.id] || '').trim();

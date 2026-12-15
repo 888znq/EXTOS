@@ -1,0 +1,1028 @@
+// js/apk-bridge.js — Phase 4 Cloud EXTOS UI Upgrade for Portable Local APK Pipeline (888znq only).
+(function () {
+  'use strict';
+
+  if (window.ApkBridge) return;
+
+  var APK_REPOS = { 'selfpatch-apk': true, 'ptt-apk': true };
+  var BOUND_SERIAL = 'ZA222WD3BP';
+  var MAX_REPAIR_ATTEMPTS = 3;
+  var MAX_DELTA_ROUNDS = 3;
+  var MAX_LOG_LINES = 400;
+
+  var state = {
+    activeRepo: '',
+    isApkMode: false,
+    wsState: 'disconnected',
+    healthOk: false,
+    adb: { ok: false, serial: BOUND_SERIAL, name: 'motorola moto g85 5G', state: 'unknown' },
+    ghByRepo: {},
+    localByRepo: {},
+    versionsByRepo: {},
+    activeJob: null,
+    logOpen: false,
+    logs: [],
+    checkingGates: false
+  };
+
+  var loop = {
+    repo: '',
+    instruction: '',
+    attempt: 1,
+    deltaRounds: 0,
+    lastReplySig: '',
+    busy: false
+  };
+
+  var ui = {};
+
+  function bridge() {
+    return (window.EXTOSBridge && typeof window.EXTOSBridge.localFetch === 'function')
+      ? window.EXTOSBridge
+      : null;
+  }
+
+  function flash(source, msg, tone, ms) {
+    if (typeof window.__extFlashEvent === 'function') {
+      window.__extFlashEvent(source || 'APK', String(msg || ''), tone || 'info', ms || 3000);
+    } else if (typeof window.devToast === 'function') {
+      window.devToast((source ? source + ': ' : '') + String(msg || ''), ms || 3000);
+    }
+  }
+
+  function logLocal(source, line, level) {
+    var ts = new Date().toTimeString().slice(0, 8);
+    var entry = {
+      ts: ts,
+      source: String(source || 'APK').toUpperCase(),
+      line: String(line || ''),
+      level: level || 'stdout'
+    };
+    state.logs.push(entry);
+    if (state.logs.length > MAX_LOG_LINES) state.logs.shift();
+    if (!ui.logBody) return;
+
+    var nearBottom = (ui.logBody.scrollHeight - ui.logBody.scrollTop - ui.logBody.clientHeight) < 36;
+    var row = document.createElement('div');
+    row.className = 'apk-log-line ' + entry.level;
+    row.textContent = '[' + entry.ts + '] [' + entry.source + '] ' + entry.line;
+    ui.logBody.appendChild(row);
+    while (ui.logBody.childNodes.length > MAX_LOG_LINES) {
+      ui.logBody.removeChild(ui.logBody.firstChild);
+    }
+    if (nearBottom) ui.logBody.scrollTop = ui.logBody.scrollHeight;
+  }
+
+  function clearLogs() {
+    state.logs = [];
+    if (ui.logBody) ui.logBody.textContent = '';
+  }
+
+  function getActiveTarget() {
+    if (window.UniversalRepo && typeof window.UniversalRepo.resolveTarget === 'function') {
+      var sel = typeof window.UniversalRepo.getSelectedId === 'function'
+        ? window.UniversalRepo.getSelectedId()
+        : '__auto__';
+      var rec = window.UniversalRepo.resolveTarget(sel);
+      if (rec) return rec;
+    }
+    return { id: '888znq/EXTOS', name: 'EXTOS', kind: 'extos' };
+  }
+
+  function isApkTarget(rec) {
+    return !!(rec && (rec.kind === 'apk' || APK_REPOS[String(rec.name || '').toLowerCase()]));
+  }
+
+  function getRepoGitState(repoName) {
+    var gh = state.ghByRepo[repoName] || null;
+    var loc = state.localByRepo[repoName] || null;
+    var remoteHead = gh && gh.ok ? gh.head : '';
+    var localHead = loc && loc.cloned && loc.git ? loc.git.head : '';
+    var dirtyCount = loc && Array.isArray(loc.dirtyFiles) ? loc.dirtyFiles.length : 0;
+    var synced = !!(gh && gh.ok && loc && loc.cloned && localHead && remoteHead && localHead === remoteHead && dirtyCount === 0);
+    return { gh: gh, loc: loc, remoteHead: remoteHead, localHead: localHead, dirtyCount: dirtyCount, synced: synced };
+  }
+
+  function isEngineArmed(repoName) {
+    var r = repoName || state.activeRepo;
+    if (!r || !APK_REPOS[r]) return false;
+    var agentUp = state.healthOk && state.wsState === 'connected';
+    var adbOk = !!(state.adb && state.adb.ok && state.adb.serial === BOUND_SERIAL);
+    var gitSt = getRepoGitState(r);
+    return !!(agentUp && adbOk && gitSt.synced);
+  }
+
+  function setActiveJob(kind, repoName) {
+    state.activeJob = kind ? { kind: kind, repo: repoName || state.activeRepo, startedAt: Date.now() } : null;
+    render();
+  }
+
+  function setLogOpen(open) {
+    state.logOpen = !!open;
+    if (ui.logDrawer) ui.logDrawer.classList.toggle('open', state.logOpen);
+    if (ui.logBtn) ui.logBtn.textContent = state.logOpen ? 'LOGS [-]' : 'LOGS';
+    if (state.logOpen && ui.logBody) ui.logBody.scrollTop = ui.logBody.scrollHeight;
+  }
+
+  function syncTargetFromRegistry(autoProbe) {
+    var rec = getActiveTarget();
+    var apk = isApkTarget(rec);
+    var prevRepo = state.activeRepo;
+    var prevMode = state.isApkMode;
+    state.isApkMode = apk;
+    state.activeRepo = apk ? String(rec.name) : '';
+    render();
+
+    if (apk && (autoProbe || !prevMode || prevRepo !== state.activeRepo)) {
+      refreshAllGates(false);
+    }
+  }
+
+  function renderVersionsSelect() {
+    if (!ui.verSelect) return;
+    var repo = state.activeRepo;
+    var list = (repo && state.versionsByRepo[repo]) ? state.versionsByRepo[repo] : [];
+    var prevVal = ui.verSelect.value;
+    ui.verSelect.textContent = '';
+
+    var optAuto = document.createElement('option');
+    optAuto.value = '';
+    optAuto.textContent = list.length ? ('Prev tag (' + list.length + ')') : 'No v1.0.0.* tags';
+    ui.verSelect.appendChild(optAuto);
+
+    for (var i = 0; i < list.length; i++) {
+      var v = list[i];
+      var o = document.createElement('option');
+      o.value = v.tag;
+      o.textContent = v.tag + ' (' + v.shortSha + ')';
+      o.title = v.subject || v.tag;
+      ui.verSelect.appendChild(o);
+    }
+
+    if (prevVal && list.some(function (x) { return x.tag === prevVal; })) {
+      ui.verSelect.value = prevVal;
+    }
+  }
+
+  function render() {
+    if (!ui.dock) return;
+    var rec = getActiveTarget();
+    var apk = state.isApkMode;
+    var repo = state.activeRepo;
+
+    ui.dock.classList.toggle('apk-mode', apk);
+
+    // Target badge
+    if (ui.targetBadge) {
+      ui.targetBadge.textContent = apk ? ('APK:' + repo) : (rec.name || 'EXTOS');
+      ui.targetBadge.classList.toggle('non-apk', !apk);
+      ui.targetBadge.title = 'Active Target: ' + rec.id + ' (' + rec.kind + ') — click to focus repo selector';
+    }
+
+    // Safe standby pill (shown when switched away from APK while local job still runs)
+    if (ui.standbyPill) {
+      var showStandby = !apk && !!state.activeJob;
+      ui.standbyPill.classList.toggle('show', showStandby);
+      if (showStandby) {
+        ui.standbyPill.textContent = 'STANDBY: ' + state.activeJob.kind.toUpperCase() + ' ' + state.activeJob.repo;
+      }
+    }
+
+    // WS badge in log header
+    if (ui.wsBadge) {
+      var wsOk = state.wsState === 'connected';
+      ui.wsBadge.textContent = 'WS:' + state.wsState.toUpperCase();
+      ui.wsBadge.className = wsOk ? 'ok' : 'err';
+    }
+
+    // Job label & Payload button busy state
+    var busy = !!(state.activeJob || loop.busy);
+    if (ui.jobLabel) {
+      ui.jobLabel.textContent = state.activeJob
+        ? ('RUNNING: ' + state.activeJob.kind.toUpperCase() + ' (' + state.activeJob.repo + ')')
+        : (window.__apkLoopRepo ? ('WAITING AI: ' + window.__apkLoopRepo + ' (try ' + loop.attempt + '/' + MAX_REPAIR_ATTEMPTS + ')') : 'IDLE');
+    }
+    if (ui.payloadBtn) {
+      ui.payloadBtn.classList.toggle('busy', apk && busy);
+      ui.payloadBtn.textContent = (apk && busy) ? 'RUNNING' : 'PAYLOAD';
+    }
+
+    // Log button visibility (always available in APK mode or if standby job running or logs exist)
+    if (ui.logBtn) {
+      ui.logBtn.style.display = (apk || state.activeJob || state.logOpen) ? '' : 'none';
+    }
+
+    if (!apk) return;
+
+    // Gate 1: ADB ZA222WD3BP
+    var adbOk = !!(state.adb && state.adb.ok && state.adb.serial === BOUND_SERIAL);
+    if (ui.gateAdb) {
+      ui.gateAdb.classList.toggle('green', adbOk);
+      ui.gateAdb.classList.toggle('busy', state.checkingGates);
+      ui.gateAdbLbl.textContent = '1. ADB ' + BOUND_SERIAL;
+      ui.gateAdbVal.textContent = adbOk ? 'READY' : String((state.adb && state.adb.state) || 'OFF').toUpperCase();
+    }
+
+    // Gate 2: GitHub Sync HEAD
+    var g = getRepoGitState(repo);
+    if (ui.gateGh) {
+      ui.gateGh.classList.toggle('green', g.synced);
+      ui.gateGh.classList.toggle('busy', state.checkingGates);
+      ui.gateGhLbl.textContent = '2. GH SYNC';
+      if (g.synced) {
+        ui.gateGhVal.textContent = g.localHead;
+      } else if (g.dirtyCount > 0) {
+        ui.gateGhVal.textContent = 'DIRTY(' + g.dirtyCount + ')';
+      } else if (g.remoteHead && g.localHead && g.localHead !== g.remoteHead) {
+        ui.gateGhVal.textContent = g.localHead + '->' + g.remoteHead;
+      } else if (g.remoteHead) {
+        ui.gateGhVal.textContent = 'PULL ' + g.remoteHead;
+      } else {
+        ui.gateGhVal.textContent = 'UNCHECKED';
+      }
+    }
+
+    // Gate 3: Strict AND Engine Armed
+    var armed = isEngineArmed(repo);
+    if (ui.gateArmed) {
+      ui.gateArmed.classList.toggle('green', armed);
+      ui.gateArmedLbl.textContent = '3. ENGINE';
+      if (armed) ui.gateArmedVal.textContent = 'ARMED';
+      else if (!state.healthOk || state.wsState !== 'connected') ui.gateArmedVal.textContent = 'AGENT OFF';
+      else if (!adbOk) ui.gateArmedVal.textContent = 'NO ADB';
+      else ui.gateArmedVal.textContent = 'SYNC REQ';
+    }
+
+    renderVersionsSelect();
+  }
+
+  async function localCall(path, opts) {
+    var br = bridge();
+    if (!br) throw new Error('EXTOSBridge.localFetch not available');
+    var res = await br.localFetch(path, opts || {});
+    if (!res || typeof res !== 'object') throw new Error('Empty response from local agent');
+    return res;
+  }
+
+  async function refreshHealth() {
+    try {
+      var r = await localCall('/health');
+      state.healthOk = !!(r.ok && r.data && r.data.ok);
+      if (r.data && r.data.activeJob) {
+        state.activeJob = r.data.activeJob;
+      }
+    } catch (e) {
+      state.healthOk = false;
+      logLocal('AGENT', 'Health failed: ' + e.message, 'err');
+    }
+    render();
+    return state.healthOk;
+  }
+
+  async function refreshAdb(announce) {
+    try {
+      var r = await localCall('/adb/refresh');
+      if (r.data && typeof r.data === 'object') {
+        state.adb = r.data;
+      } else {
+        state.adb = { ok: false, serial: BOUND_SERIAL, state: 'error' };
+      }
+      if (announce && !state.adb.ok) {
+        flash('ADB', 'Phone ' + BOUND_SERIAL + ' is ' + (state.adb.state || 'absent'), 'err', 3200);
+      }
+    } catch (e) {
+      state.adb = { ok: false, serial: BOUND_SERIAL, state: 'offline' };
+      logLocal('ADB', e.message, 'err');
+      if (announce) flash('ADB', e.message, 'err', 3200);
+    }
+    render();
+    return state.adb;
+  }
+
+  async function refreshGitStatus(repoName) {
+    try {
+      var results = await Promise.all([
+        localCall('/github/status'),
+        localCall('/repos')
+      ]);
+      var ghRes = results[0];
+      var locRes = results[1];
+      if (ghRes.data && Array.isArray(ghRes.data.repos)) {
+        ghRes.data.repos.forEach(function (x) { state.ghByRepo[x.repo] = x; });
+      }
+      if (locRes.data && Array.isArray(locRes.data.repos)) {
+        locRes.data.repos.forEach(function (x) { state.localByRepo[x.repo] = x; });
+      }
+      if (locRes.data && locRes.data.activeJob) {
+        state.activeJob = locRes.data.activeJob;
+      }
+    } catch (e) {
+      logLocal('GIT', 'Status check failed: ' + e.message, 'err');
+    }
+    render();
+    return getRepoGitState(repoName || state.activeRepo);
+  }
+
+  async function refreshVersions(repoName, doFetch) {
+    var target = repoName || state.activeRepo;
+    if (!target || !APK_REPOS[target]) return [];
+    try {
+      var r = await localCall('/versions?repo=' + encodeURIComponent(target) + (doFetch ? '&fetch=1' : ''));
+      if (r.data && r.data.ok && Array.isArray(r.data.versions)) {
+        state.versionsByRepo[target] = r.data.versions;
+      }
+    } catch (e) {
+      logLocal('VERSIONS', e.message, 'err');
+    }
+    render();
+    return state.versionsByRepo[target] || [];
+  }
+
+  async function refreshAllGates(announce) {
+    if (state.checkingGates) return;
+    state.checkingGates = true;
+    render();
+    try {
+      await refreshHealth();
+      if (state.healthOk) {
+        await Promise.all([
+          refreshAdb(announce),
+          refreshGitStatus(state.activeRepo),
+          refreshVersions(state.activeRepo, false)
+        ]);
+      } else if (announce) {
+        flash('AGENT', 'Local APK Agent (127.0.0.1:4888) is offline', 'err', 3500);
+      }
+    } finally {
+      state.checkingGates = false;
+      render();
+    }
+  }
+
+  async function runBaselineSync(repoName, opts) {
+    var target = repoName || state.activeRepo;
+    if (!target || !APK_REPOS[target]) return null;
+    if (state.activeJob) {
+      flash('APK', 'Busy running ' + state.activeJob.kind + ' on ' + state.activeJob.repo, 'warn', 2600);
+      return null;
+    }
+    var o = opts || {};
+    var body = {
+      repo: target,
+      forceClean: !!o.forceClean,
+      build: !!o.build,
+      variant: o.variant === 'release' ? 'release' : 'debug',
+      install: !!o.install
+    };
+    setActiveJob(body.build ? 'baseline-build' : 'baseline-sync', target);
+    if (body.build) setLogOpen(true);
+    try {
+      var r = await localCall('/repo/baseline', {
+        method: 'POST',
+        body: body,
+        timeoutMs: body.build ? 960000 : 120000
+      });
+      if (!r.ok || !r.data || !r.data.ok) {
+        var err = (r.data && r.data.error) || ('Baseline failed (HTTP ' + r.status + ')');
+        if (/uncommitted change/i.test(err) && !body.forceClean) {
+          if (window.confirm(target + ' has local uncommitted changes.\n\nDiscard local changes and hard-sync to GitHub main?')) {
+            setActiveJob(null);
+            return await runBaselineSync(target, Object.assign({}, o, { forceClean: true }));
+          }
+        }
+        flash('BASELINE', err, 'err', 4500);
+        if (typeof window.devErrPopup === 'function') {
+          var tail = r.data && Array.isArray(r.data.gradleTail) ? '\n\n' + r.data.gradleTail.slice(-20).join('\n') : '';
+          window.devErrPopup('BASELINE FAILED (' + target + ')', err + tail);
+        }
+        return r.data;
+      }
+      await Promise.all([refreshGitStatus(target), refreshVersions(target, false)]);
+      return r.data;
+    } catch (e) {
+      flash('BASELINE', e.message, 'err', 4500);
+      return null;
+    } finally {
+      setActiveJob(null);
+    }
+  }
+
+  function findAiWin() {
+    if (typeof window.devAiWin === 'function') {
+      var w = window.devAiWin();
+      if (w) return w;
+    }
+    var aiRe = /^https:\/\/(?:gemini\.google\.com|chatgpt\.com|claude\.ai|aistudio\.google\.com)\b/i;
+    var panesEls = document.querySelectorAll('#panesWrapper .pane');
+    for (var i = 0; i < panesEls.length; i++) {
+      if (panesEls[i].hidden) continue;
+      var fr = panesEls[i].querySelector('iframe');
+      var src = fr ? (fr.getAttribute('src') || fr.src || '') : '';
+      if (aiRe.test(src) && fr.contentWindow) return fr.contentWindow;
+    }
+    return null;
+  }
+
+  function sendToAiPane(text) {
+    var payload = String(text || '');
+    if (typeof window.devCopyText === 'function') {
+      window.devCopyText(payload, function () {});
+    } else if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(payload).catch(function () {});
+    }
+    var w = findAiWin();
+    if (!w) {
+      flash('APK', 'No AI pane open — prompt copied to clipboard', 'warn', 4200);
+      return false;
+    }
+    try {
+      w.postMessage({ nutsMode: true }, '*');
+      w.postMessage({ sendToAI: payload, nuts: true }, '*');
+      return true;
+    } catch (e) {
+      flash('APK', 'Could not post to AI pane — prompt copied', 'warn', 4200);
+      return false;
+    }
+  }
+
+  function appendNutsContract(promptText) {
+    return String(promptText || '').trim() + '\n\n' + [
+      '[NUTS MODE OUTPUT CONTRACT — STRICT]',
+      '1. Wrap your ENTIRE patch in ONE fenced code block containing ONLY ===SPLIT===, ===BLOCK===, or ===DELETE=== directives (zero truncation, no prose inside the fence).',
+      '2. If you need another file first, reply ONLY with @relative/path lines (up to 4) and NO patch.',
+      '3. Immediately after the closing triple-backtick fence of your patch, output ONLY the single line ===END_PATCH=== (nothing else after it).'
+    ].join('\n');
+  }
+
+  function extractPatchFromReply(d) {
+    var dirRe = /^[ \t]*===(SPLIT|BLOCK|DELETE)===/m;
+    var stripEnd = function (s) {
+      return String(s || '')
+        .replace(/\r\n/g, '\n')
+        .replace(/^\s*===END_PATCH===\s*$/gm, '')
+        .trim();
+    };
+
+    if (d && Array.isArray(d.aiCode) && d.aiCode.length) {
+      var hits = d.aiCode
+        .map(stripEnd)
+        .filter(function (c) { return dirRe.test(c); });
+      if (hits.length) return hits.join('\n\n');
+    }
+
+    var reply = stripEnd(d && d.aiReply ? d.aiReply : (typeof d === 'string' ? d : ''));
+    if (!dirRe.test(reply)) return '';
+
+    var fenced = [];
+    var re = /```[A-Za-z0-9_+-]*\n([\s\S]*?)```/g;
+    var m;
+    while ((m = re.exec(reply)) !== null) {
+      var inner = stripEnd(m[1]);
+      if (dirRe.test(inner)) fenced.push(inner);
+    }
+    if (fenced.length) return fenced.join('\n\n');
+
+    var firstDir = reply.search(dirRe);
+    return firstDir >= 0 ? reply.slice(firstDir).trim() : '';
+  }
+
+  function extractDeltaMentions(text) {
+    var out = [];
+    var seen = {};
+    var re = /@([A-Za-z0-9_./\\-]+\.[A-Za-z0-9]+)/g;
+    var m;
+    while ((m = re.exec(String(text || ''))) !== null) {
+      var p = m[1].replace(/\\/g, '/').replace(/^\.\//, '');
+      if (p && !seen[p]) {
+        seen[p] = true;
+        out.push(p);
+      }
+      if (out.length >= 4) break;
+    }
+    return out;
+  }
+
+  function clearLoop() {
+    loop.repo = '';
+    loop.busy = false;
+    loop.attempt = 1;
+    loop.deltaRounds = 0;
+    loop.lastReplySig = '';
+    window.__apkLoopRepo = '';
+    render();
+  }
+
+  async function runLoop(repoName, promptText) {
+    var target = repoName || state.activeRepo;
+    if (!target || !APK_REPOS[target]) {
+      flash('APK', 'Select selfpatch-apk or ptt-apk first', 'warn', 3000);
+      return false;
+    }
+    if (state.activeJob || loop.busy) {
+      flash('APK', 'Local APK engine is already busy', 'warn', 2600);
+      return false;
+    }
+
+    var instr = String(promptText || (ui.input ? ui.input.value : '') || '').trim();
+    if (!instr) {
+      flash('APK', 'Type or speak an instruction first', 'warn', 2500);
+      return false;
+    }
+
+    if (!isEngineArmed(target)) {
+      await refreshAllGates(false);
+    }
+    if (!isEngineArmed(target)) {
+      var g = getRepoGitState(target);
+      var reason = (!state.healthOk || state.wsState !== 'connected')
+        ? 'Local APK Agent (127.0.0.1:4888) is offline'
+        : (!state.adb.ok ? ('ADB ' + BOUND_SERIAL + ' not ready — click Gate 1')
+          : (!g.synced ? ('GitHub sync required for ' + target + ' — click Gate 2') : 'Engine not armed'));
+      flash('APK GATE', reason, 'err', 4200);
+      return false;
+    }
+
+    loop.repo = target;
+    loop.instruction = instr;
+    loop.attempt = 1;
+    loop.deltaRounds = 0;
+    loop.lastReplySig = '';
+    loop.busy = true;
+    window.__apkLoopRepo = target;
+    render();
+
+    try {
+      var res = await localCall('/payload', {
+        method: 'POST',
+        body: { repo: target, instruction: instr },
+        timeoutMs: 30000
+      });
+      if (!res.ok || !res.data || !res.data.ok || !res.data.prompt) {
+        var err = (res.data && res.data.error) || 'Failed to build local payload';
+        flash('PAYLOAD', err, 'err', 4000);
+        clearLoop();
+        return false;
+      }
+
+      var fullPrompt = appendNutsContract(res.data.prompt);
+      var sent = sendToAiPane(fullPrompt);
+      loop.busy = false;
+      render();
+      if (!sent) {
+        clearLoop();
+        return false;
+      }
+      flash(
+        'APK PAYLOAD',
+        target + ': ' + (res.data.selectedFiles ? res.data.selectedFiles.length : 0) + ' file(s) -> AI Nuts Mode',
+        'ok',
+        2800
+      );
+      return true;
+    } catch (e) {
+      flash('PAYLOAD', e.message, 'err', 4200);
+      clearLoop();
+      return false;
+    }
+  }
+
+  async function applyPatch(repoName, patchText, summaryOverride) {
+    var target = repoName || loop.repo || state.activeRepo;
+    if (!target || !APK_REPOS[target]) return false;
+    if (state.activeJob) {
+      flash('APPLY', 'Busy running ' + state.activeJob.kind, 'warn', 2600);
+      return false;
+    }
+
+    loop.busy = true;
+    setActiveJob('apply', target);
+    setLogOpen(true);
+
+    try {
+      var res = await localCall('/apply', {
+        method: 'POST',
+        body: {
+          repo: target,
+          patch: patchText,
+          summary: (summaryOverride || loop.instruction || 'Local APK patch').slice(0, 72),
+          isRepair: loop.attempt > 1,
+          attempt: loop.attempt,
+          maxAttempts: MAX_REPAIR_ATTEMPTS,
+          pushBackup: true,
+          build: true,
+          variant: 'debug',
+          install: true
+        },
+        timeoutMs: 960000
+      });
+
+      var d = res.data || {};
+      if (d.ok) {
+        flash(
+          'APK READY',
+          target + ' built & launched' + (d.git && d.git.tag ? ' (' + d.git.tag + ')' : ''),
+          'ok',
+          4200
+        );
+        clearLoop();
+        await Promise.all([refreshGitStatus(target), refreshVersions(target, false)]);
+        return true;
+      }
+
+      // 3x Self-Healing Repair Loop
+      if (d.repair && d.repair.canRetry && d.repair.repairPrompt && window.__apkLoopRepo === target) {
+        loop.attempt = d.repair.nextAttempt || (loop.attempt + 1);
+        loop.lastReplySig = '';
+        loop.busy = false;
+        flash(
+          'SELF-HEAL',
+          target + ' failed at ' + (d.stage || 'build') + ' — auto-repair ' + loop.attempt + '/' + MAX_REPAIR_ATTEMPTS,
+          'warn',
+          3800
+        );
+        var repairMsg = appendNutsContract(d.repair.repairPrompt);
+        if (!sendToAiPane(repairMsg)) {
+          clearLoop();
+        }
+        return false;
+      }
+
+      var errSummary = d.error || (Array.isArray(d.errors) && d.errors.map(function (x) { return (x.file ? x.file + ':' + (x.line || 1) + ' ' : '') + x.message; }).join('\n')) || 'Apply failed';
+      var tail = Array.isArray(d.gradleTail) && d.gradleTail.length ? '\n\n' + d.gradleTail.slice(-25).join('\n') : '';
+      flash('APPLY FAILED', target + ': ' + String(errSummary).split('\n')[0].slice(0, 90), 'err', 5000);
+      if (typeof window.devErrPopup === 'function') {
+        window.devErrPopup('APK APPLY FAILED (' + target + ')', errSummary + tail);
+      }
+      clearLoop();
+      await Promise.all([refreshGitStatus(target), refreshVersions(target, false)]);
+      return false;
+    } catch (e) {
+      flash('APPLY', e.message, 'err', 4500);
+      clearLoop();
+      return false;
+    } finally {
+      loop.busy = false;
+      setActiveJob(null);
+    }
+  }
+
+  async function runRollback() {
+    var target = state.activeRepo;
+    if (!target || !APK_REPOS[target]) return false;
+    if (state.activeJob) {
+      flash('ROLLBACK', 'Busy running ' + state.activeJob.kind, 'warn', 2600);
+      return false;
+    }
+    var tag = ui.verSelect ? ui.verSelect.value : '';
+    var rebuild = !!(ui.rbBuildChk && ui.rbBuildChk.checked);
+    var label = tag || 'previous micro-version';
+    if (!window.confirm('Rollback ' + target + ' to ' + label + (rebuild ? ' AND rebuild + install?' : ' (instant Git + disk restore)?'))) {
+      return false;
+    }
+
+    setActiveJob(rebuild ? 'rollback-build' : 'rollback', target);
+    if (rebuild) setLogOpen(true);
+    try {
+      var res = await localCall('/rollback', {
+        method: 'POST',
+        body: {
+          repo: target,
+          tag: tag || undefined,
+          push: true,
+          build: rebuild,
+          variant: 'debug',
+          install: rebuild
+        },
+        timeoutMs: rebuild ? 960000 : 120000
+      });
+      if (!res.ok || !res.data || !res.data.ok) {
+        var err = (res.data && res.data.error) || ('Rollback failed (HTTP ' + res.status + ')');
+        flash('ROLLBACK', err, 'err', 4500);
+        if (typeof window.devErrPopup === 'function') window.devErrPopup('ROLLBACK FAILED (' + target + ')', err);
+        return false;
+      }
+      await Promise.all([refreshGitStatus(target), refreshVersions(target, false)]);
+      return true;
+    } catch (e) {
+      flash('ROLLBACK', e.message, 'err', 4500);
+      return false;
+    } finally {
+      setActiveJob(null);
+    }
+  }
+
+  // AI Nuts Mode Reply Listener (isolated via window.__apkLoopRepo)
+  window.addEventListener('message', async function (e) {
+    var d = e.data;
+    if (!d || typeof d !== 'object' || !window.__apkLoopRepo) return;
+
+    var repoName = window.__apkLoopRepo;
+    if (typeof d.aiError === 'string' && d.aiError) {
+      flash('APK AI', 'AI error: ' + d.aiError.slice(0, 90), 'err', 4500);
+      clearLoop();
+      return;
+    }
+
+    if (d.aiStreaming === true) return;
+    if (typeof d.aiReply !== 'string' || d.aiFinal !== true || loop.busy || state.activeJob) return;
+
+    var patch = extractPatchFromReply(d);
+    if (patch) {
+      var sig = patch.length + ':' + patch.slice(0, 60) + ':' + patch.slice(-60);
+      if (sig === loop.lastReplySig) return;
+      loop.lastReplySig = sig;
+      loop.deltaRounds = 0;
+      await applyPatch(repoName, patch);
+      return;
+    }
+
+    // @file delta follow-up
+    var mentions = extractDeltaMentions(d.aiReply);
+    if (mentions.length && loop.deltaRounds < MAX_DELTA_ROUNDS) {
+      var dSig = 'delta:' + mentions.join(',');
+      if (dSig === loop.lastReplySig) return;
+      loop.lastReplySig = dSig;
+      loop.deltaRounds++;
+      loop.busy = true;
+      render();
+      try {
+        flash('APK DELTA', 'Sending ' + mentions.length + ' @file(s) -> AI (' + loop.deltaRounds + '/' + MAX_DELTA_ROUNDS + ')', 'info', 2600);
+        var res = await localCall('/payload', {
+          method: 'POST',
+          body: { repo: repoName, deltaOnly: true, files: mentions, instruction: loop.instruction },
+          timeoutMs: 30000
+        });
+        loop.busy = false;
+        render();
+        if (res.ok && res.data && res.data.ok && res.data.prompt) {
+          sendToAiPane(appendNutsContract(res.data.prompt));
+        } else {
+          flash('APK DELTA', (res.data && res.data.error) || 'Delta payload failed', 'err', 3600);
+          clearLoop();
+        }
+      } catch (err) {
+        flash('APK DELTA', err.message, 'err', 3600);
+        clearLoop();
+      }
+      return;
+    }
+
+    flash('APK', 'AI reply had no ===SPLIT===/===BLOCK===/===DELETE=== patch', 'warn', 3800);
+    clearLoop();
+  });
+
+  function wireLocalWs() {
+    var br = bridge();
+    if (!br || typeof br.onLocalEvent !== 'function') return;
+    state.wsState = typeof br.localWsState === 'function' ? br.localWsState() : 'disconnected';
+    br.onLocalEvent(function (ev) {
+      if (!ev || typeof ev !== 'object') return;
+      if (ev.type === 'ws_state') {
+        var prev = state.wsState;
+        state.wsState = ev.state || 'disconnected';
+        logLocal('WS', 'state -> ' + state.wsState, state.wsState === 'connected' ? 'ok' : 'err');
+        render();
+        if (state.wsState === 'connected' && prev !== 'connected' && state.isApkMode) {
+          refreshAllGates(false);
+        }
+        return;
+      }
+      if (ev.type === 'flash') {
+        flash(ev.source || 'AGENT', ev.msg || '', ev.tone || 'info', ev.ms || 3000);
+        logLocal(ev.source || 'AGENT', ev.msg || '', ev.tone || 'info');
+        return;
+      }
+      if (ev.type === 'log') {
+        logLocal(ev.source || 'AGENT', ev.line || '', ev.stream === 'stderr' ? 'stderr' : 'stdout');
+      }
+    });
+  }
+
+  function mountUi() {
+    if (document.getElementById('apk-dock')) return;
+    var frame = document.getElementById('frame') || document.body;
+    if (!frame) return;
+
+    var dock = document.createElement('div');
+    dock.id = 'apk-dock';
+    dock.innerHTML =
+      '<div id="apk-log-drawer">' +
+        '<div id="apk-log-head">' +
+          '<span id="apk-log-title">LOCAL APK LIVE CONSOLE (127.0.0.1:4888)</span>' +
+          '<span id="apk-ws-badge" class="err">WS:OFF</span>' +
+          '<button type="button" id="apk-log-clear" class="apk-btn sm">CLEAR</button>' +
+          '<button type="button" id="apk-log-close" class="apk-btn sm">X</button>' +
+        '</div>' +
+        '<div id="apk-log-body"></div>' +
+      '</div>' +
+      '<div id="apk-gate-strip">' +
+        '<button type="button" id="apk-gate-adb" class="apk-gate-btn" title="Click to refresh bound ADB device ZA222WD3BP">' +
+          '<span class="apk-gate-lbl">1. ADB ' + BOUND_SERIAL + '</span><span class="apk-gate-val">...</span>' +
+        '</button>' +
+        '<button type="button" id="apk-gate-gh" class="apk-gate-btn" title="Click to pull GitHub main parity and sync local.properties">' +
+          '<span class="apk-gate-lbl">2. GH SYNC</span><span class="apk-gate-val">...</span>' +
+        '</button>' +
+        '<button type="button" id="apk-gate-armed" class="apk-gate-btn" title="Strict AND (Agent + ADB + GH Sync). Click to re-verify all gates">' +
+          '<span class="apk-gate-lbl">3. ENGINE</span><span class="apk-gate-val">...</span>' +
+        '</button>' +
+      '</div>' +
+      '<div id="apk-tools-row">' +
+        '<select id="apk-ver-select" aria-label="Micro-version rollback tag"></select>' +
+        '<button type="button" id="apk-btn-rollback" class="apk-btn sm" title="Restore selected micro-version tag with GitHub parity">ROLLBACK</button>' +
+        '<label class="apk-chk" title="Also run Gradle assembleDebug + ADB install + launch after rollback"><input type="checkbox" id="apk-rb-build">REBUILD</label>' +
+        '<button type="button" id="apk-btn-baseline" class="apk-btn sm" title="Sync + Gradle assembleDebug + ADB install + safeGrant + launch">BASELINE BUILD</button>' +
+        '<button type="button" id="apk-btn-apply-clip" class="apk-btn sm" title="Manually apply ===SPLIT===/===BLOCK=== patch from clipboard">APPLY CLIP</button>' +
+        '<span id="apk-job-label">IDLE</span>' +
+      '</div>' +
+      '<div id="apk-cmd-bar">' +
+        '<button type="button" id="apk-target-badge" title="Active target repo">EXTOS</button>' +
+        '<button type="button" id="apk-standby-pill" title="Active local APK job running safely in background — click for live logs"></button>' +
+        '<button type="button" id="apk-btn-mic" class="apk-btn" title="Voice Live Mic (Shift+click = update Gemini key)">MIC</button>' +
+        '<input type="text" id="apk-cmd-input" placeholder="Command or @file instruction..." autocomplete="off" spellcheck="false">' +
+        '<button type="button" id="apk-btn-payload" class="apk-btn" title="Send Payload into AI Nuts Mode">PAYLOAD</button>' +
+        '<button type="button" id="apk-btn-logs" class="apk-btn" title="Toggle Local APK Live Log Console">LOGS</button>' +
+      '</div>';
+
+    frame.appendChild(dock);
+
+    ui.dock = dock;
+    ui.logDrawer = document.getElementById('apk-log-drawer');
+    ui.logBody = document.getElementById('apk-log-body');
+    ui.wsBadge = document.getElementById('apk-ws-badge');
+    ui.gateAdb = document.getElementById('apk-gate-adb');
+    ui.gateAdbLbl = ui.gateAdb.querySelector('.apk-gate-lbl');
+    ui.gateAdbVal = ui.gateAdb.querySelector('.apk-gate-val');
+    ui.gateGh = document.getElementById('apk-gate-gh');
+    ui.gateGhLbl = ui.gateGh.querySelector('.apk-gate-lbl');
+    ui.gateGhVal = ui.gateGh.querySelector('.apk-gate-val');
+    ui.gateArmed = document.getElementById('apk-gate-armed');
+    ui.gateArmedLbl = ui.gateArmed.querySelector('.apk-gate-lbl');
+    ui.gateArmedVal = ui.gateArmed.querySelector('.apk-gate-val');
+    ui.verSelect = document.getElementById('apk-ver-select');
+    ui.rbBtn = document.getElementById('apk-btn-rollback');
+    ui.rbBuildChk = document.getElementById('apk-rb-build');
+    ui.baselineBtn = document.getElementById('apk-btn-baseline');
+    ui.applyClipBtn = document.getElementById('apk-btn-apply-clip');
+    ui.jobLabel = document.getElementById('apk-job-label');
+    ui.targetBadge = document.getElementById('apk-target-badge');
+    ui.standbyPill = document.getElementById('apk-standby-pill');
+    ui.micBtn = document.getElementById('apk-btn-mic');
+    ui.input = document.getElementById('apk-cmd-input');
+    ui.payloadBtn = document.getElementById('apk-btn-payload');
+    ui.logBtn = document.getElementById('apk-btn-logs');
+
+    // Two-way sync with #dev-instruction
+    var topInput = document.getElementById('dev-instruction');
+    if (topInput) {
+      ui.input.value = topInput.value || '';
+      ui.input.addEventListener('input', function () {
+        if (topInput.value !== ui.input.value) topInput.value = ui.input.value;
+      });
+      topInput.addEventListener('input', function () {
+        if (ui.input.value !== topInput.value) ui.input.value = topInput.value;
+      });
+    }
+
+    // Enter key submits Payload
+    ui.input.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter' && !ev.shiftKey) {
+        ev.preventDefault();
+        triggerUnifiedPayload(ev);
+      }
+    });
+
+    // Unified single Payload button across all 4 targets
+    function triggerUnifiedPayload(ev) {
+      var rec = getActiveTarget();
+      if (isApkTarget(rec)) {
+        runLoop(rec.name, ui.input.value);
+      } else if (typeof window.devPayloadClick === 'function') {
+        if (topInput && topInput.value !== ui.input.value) topInput.value = ui.input.value;
+        window.devPayloadClick(ev);
+      } else if (window.UniversalRepo && typeof window.UniversalRepo.runActiveLoop === 'function') {
+        window.UniversalRepo.runActiveLoop(ui.input.value);
+      }
+    }
+
+    ui.payloadBtn.addEventListener('click', triggerUnifiedPayload);
+
+    // Voice Live Mic button
+    ui.micBtn.addEventListener('click', function (ev) {
+      if (ev.shiftKey && window.ExtGeminiLive && typeof window.ExtGeminiLive.updateKey === 'function') {
+        window.ExtGeminiLive.updateKey();
+        return;
+      }
+      var topMic = document.getElementById('dev-btn-voice');
+      if (topMic) {
+        topMic.click();
+      } else if (typeof window.__devVoiceToggle === 'function') {
+        window.__devVoiceToggle('');
+      } else {
+        flash('VOICE', 'Voice Live is not initialized yet', 'warn', 2600);
+      }
+    });
+
+    // Mirror top mic active class onto bottom mic button
+    setInterval(function () {
+      var topMic = document.getElementById('dev-btn-voice');
+      if (topMic && ui.micBtn) {
+        var on = topMic.classList.contains('dv-on') || topMic.classList.contains('listening') || topMic.classList.contains('active');
+        ui.micBtn.classList.toggle('active', on);
+      }
+    }, 500);
+
+    ui.targetBadge.addEventListener('click', function () {
+      var sel = document.getElementById('dev-repo-select');
+      if (sel) { sel.focus(); }
+    });
+
+    ui.standbyPill.addEventListener('click', function () {
+      setLogOpen(!state.logOpen);
+    });
+
+    ui.logBtn.addEventListener('click', function () {
+      setLogOpen(!state.logOpen);
+    });
+
+    document.getElementById('apk-log-clear').addEventListener('click', clearLogs);
+    document.getElementById('apk-log-close').addEventListener('click', function () { setLogOpen(false); });
+
+    // Gate 1: ADB refresh
+    ui.gateAdb.addEventListener('click', function () {
+      refreshAdb(true);
+    });
+
+    // Gate 2: GitHub parity sync
+    ui.gateGh.addEventListener('click', async function () {
+      var g = await refreshGitStatus(state.activeRepo);
+      if (!g.synced) {
+        await runBaselineSync(state.activeRepo, { build: false, install: false });
+      } else {
+        flash('GH SYNC', state.activeRepo + ' already synced @ ' + g.localHead, 'ok', 2200);
+      }
+    });
+
+    // Gate 3: Re-verify all gates (and reconnect WS if down)
+    ui.gateArmed.addEventListener('click', async function () {
+      var br = bridge();
+      if (br && state.wsState !== 'connected' && typeof br.localWsReconnect === 'function') {
+        try { await br.localWsReconnect(); } catch (e) {}
+      }
+      await refreshAllGates(true);
+      if (isEngineArmed(state.activeRepo)) {
+        flash('ENGINE', state.activeRepo + ' ARMED & READY', 'ok', 2400);
+      }
+    });
+
+    ui.rbBtn.addEventListener('click', runRollback);
+
+    ui.baselineBtn.addEventListener('click', function () {
+      runBaselineSync(state.activeRepo, { build: true, variant: 'debug', install: true });
+    });
+
+    ui.applyClipBtn.addEventListener('click', async function () {
+      var text = '';
+      try { text = await navigator.clipboard.readText(); } catch (e) {}
+      var patch = extractPatchFromReply(text);
+      if (!patch) {
+        flash('APPLY CLIP', 'No ===SPLIT===/===BLOCK===/===DELETE=== patch in clipboard', 'warn', 3200);
+        return;
+      }
+      loop.repo = state.activeRepo;
+      loop.attempt = 1;
+      await applyPatch(state.activeRepo, patch, 'Clipboard APK patch');
+    });
+
+    // React to repo dropdown switches & registry updates
+    window.addEventListener('extos-target-changed', function () { syncTargetFromRegistry(true); });
+    window.addEventListener('extos-repo-registry-updated', function () { syncTargetFromRegistry(false); });
+    document.addEventListener('change', function (ev) {
+      if (ev.target && ev.target.id === 'dev-repo-select') {
+        setTimeout(function () { syncTargetFromRegistry(true); }, 30);
+      }
+    });
+
+    wireLocalWs();
+    syncTargetFromRegistry(true);
+  }
+
+  window.ApkBridge = {
+    refreshGates: function () { return refreshAllGates(true); },
+    refreshAdb: function () { return refreshAdb(true); },
+    refreshGit: function () { return refreshGitStatus(state.activeRepo); },
+    refreshVersions: function () { return refreshVersions(state.activeRepo, true); },
+    runBaseline: runBaselineSync,
+    runLoop: runLoop,
+    applyPatch: applyPatch,
+    runRollback: runRollback,
+    isArmed: isEngineArmed,
+    openLogs: setLogOpen,
+    getState: function () { return Object.assign({}, state, { loop: Object.assign({}, loop) }); }
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', mountUi);
+  } else {
+    mountUi();
+  }
+})();

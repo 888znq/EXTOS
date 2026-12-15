@@ -119,7 +119,7 @@
       window.addEventListener('message', function (e) {
       const d = e.data;
       if (!d || typeof d !== 'object') return;
-      if (window.__botNutsActive === true || window.__uniLoopRepo) return;
+      if (window.__botNutsActive === true || window.__uniLoopRepo || window.__apkLoopRepo) return;
       if (!paneFromSource(e.source)) return;
       if (d.aiStreaming === true) {
         if (devNuts && devNutsTimer) {
@@ -137,7 +137,7 @@
       let seen = null, reading = false;
       setInterval(function () {
         if (!devAuto) seen = null;
-        if (document.hidden || window.__botNutsActive === true) return;
+        if (document.hidden || window.__botNutsActive === true || window.__apkLoopRepo) return;
         if (!devAuto || devNuts || devBusy || reading) return;
         if (!Object.keys(devWorkspace).length) return;
         reading = true;

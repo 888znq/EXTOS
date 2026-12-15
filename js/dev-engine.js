@@ -1554,7 +1554,7 @@
   window.addEventListener('message', function (e) {
     var d = e.data;
     if (!d || typeof d !== 'object') return;
-    if (window.__botNutsActive) return;
+    if (window.__botNutsActive || window.__apkLoopRepo) return;
     if (typeof d.aiError === 'string' && d.aiError) {
       window.__extFlashEvent('EXTOS', 'AI error: ' + d.aiError.slice(0, 80), 'err', 4800);
       return;
