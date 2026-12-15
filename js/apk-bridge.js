@@ -492,17 +492,29 @@
   }
 
   function extractDeltaMentions(text) {
+    var srcText = String(text || '');
     var out = [];
     var seen = {};
-    var re = /@([A-Za-z0-9_./\\-]+\.[A-Za-z0-9]+)/g;
-    var m;
-    while ((m = re.exec(String(text || ''))) !== null) {
-      var p = m[1].replace(/\\/g, '/').replace(/^\.\//, '');
-      if (p && !seen[p]) {
+    function add(raw) {
+      var p = String(raw || '').trim()
+        .replace(/^[@`'"(\[]+/, '')
+        .replace(/[`'"),;:\]]+$/, '')
+        .replace(/\\/g, '/')
+        .replace(/^\.\//, '');
+      if (!p || p.length < 3 || /^https?:\/\//i.test(p)) return;
+      if (!seen[p] && out.length < 12) {
         seen[p] = true;
         out.push(p);
       }
-      if (out.length >= 4) break;
+    }
+    var m;
+    var atRe = /(?:^|[^A-Za-z0-9_])@([A-Za-z0-9_./\\-]+\.[A-Za-z][A-Za-z0-9]{0,11})/g;
+    while ((m = atRe.exec(srcText)) !== null) add(m[1]);
+    var pathRe = /(?:^|[\s`'"(\[,:])((?:[A-Za-z0-9_.-]+[\\/])+[A-Za-z0-9_.-]+\.(?:kt|kts|java|xml|gradle|json|properties|pro|js|mjs|cjs|ts|tsx|jsx|css|html|htm|py|yml|yaml|sh|ps1|bat|c|cpp|h|hpp|txt|md))\b/gi;
+    while ((m = pathRe.exec(srcText)) !== null) add(m[1]);
+    if (!out.length) {
+      var baseRe = /(?:^|[\s`'"(\[,:])([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?\.(?:kt|kts|java|xml|gradle|json|properties|pro|js|mjs|cjs|ts|tsx|jsx|css|html|htm|py|yml|yaml))\b/gi;
+      while ((m = baseRe.exec(srcText)) !== null) add(m[1]);
     }
     return out;
   }
@@ -716,33 +728,53 @@
     }
   }
 
-  // AI Nuts Mode Reply Listener (isolated via window.__apkLoopRepo)
-  window.addEventListener('message', async function (e) {
-    var d = e.data;
-    if (!d || typeof d !== 'object' || !window.__apkLoopRepo) return;
-
-    var repoName = window.__apkLoopRepo;
-    if (typeof d.aiError === 'string' && d.aiError) {
-      flash('APK AI', 'AI error: ' + d.aiError.slice(0, 90), 'err', 4500);
-      clearLoop();
-      return;
+  // AI Auto-Patch & Delta Reply Listener (fully automatic patch + push + build; no APPLY CLIP button)
+  var autoPatchTimer = 0;
+  function clearAutoPatchTimer() {
+    if (autoPatchTimer) {
+      clearTimeout(autoPatchTimer);
+      autoPatchTimer = 0;
     }
+  }
 
-    if (d.aiStreaming === true) return;
-    if (typeof d.aiReply !== 'string' || d.aiFinal !== true || loop.busy || state.activeJob) return;
+  async function processAiPatchOrDelta(d, fromDebounce) {
+    if (!d || typeof d !== 'object' || loop.busy || state.activeJob) return;
+    var activeLoopRepo = window.__apkLoopRepo || '';
+    var fallbackRepo = (!activeLoopRepo && state.isApkMode && state.activeRepo && APK_REPOS[state.activeRepo])
+      ? state.activeRepo
+      : '';
+    var repoName = activeLoopRepo || fallbackRepo;
+    if (!repoName) return;
 
     var patch = extractPatchFromReply(d);
     if (patch) {
+      if (!activeLoopRepo && !isEngineArmed(repoName)) {
+        await refreshAllGates(false);
+        if (!isEngineArmed(repoName)) {
+          flash('APK AUTO', 'Patch detected for ' + repoName + ' — arm local agent/gates to auto-apply', 'warn', 3600);
+          return;
+        }
+      }
       var sig = patch.length + ':' + patch.slice(0, 60) + ':' + patch.slice(-60);
       if (sig === loop.lastReplySig) return;
       loop.lastReplySig = sig;
+      loop.repo = repoName;
+      window.__apkLoopRepo = repoName;
       loop.deltaRounds = 0;
+      if (!activeLoopRepo) {
+        loop.attempt = 1;
+        render();
+        flash('APK AUTO', 'Auto-patching & pushing ' + repoName + '...', 'info', 2400);
+      }
       await applyPatch(repoName, patch);
       return;
     }
 
-    // @file delta follow-up
-    var mentions = extractDeltaMentions(d.aiReply);
+    // Only run @file delta follow-ups & IDLE reset when an explicit APK loop is waiting
+    if (!activeLoopRepo || fromDebounce || d.aiFinal !== true) return;
+
+    var fullReply = String(d.aiReply || '') + (Array.isArray(d.aiCode) && d.aiCode.length ? ('\n' + d.aiCode.join('\n')) : '');
+    var mentions = extractDeltaMentions(fullReply);
     if (mentions.length && loop.deltaRounds < MAX_DELTA_ROUNDS) {
       var dSig = 'delta:' + mentions.join(',');
       if (dSig === loop.lastReplySig) return;
@@ -751,7 +783,7 @@
       loop.busy = true;
       render();
       try {
-        flash('APK DELTA', 'Sending ' + mentions.length + ' @file(s) -> AI (' + loop.deltaRounds + '/' + MAX_DELTA_ROUNDS + ')', 'info', 2600);
+        flash('APK DELTA', 'Sending ' + mentions.length + ' file(s) -> AI (' + loop.deltaRounds + '/' + MAX_DELTA_ROUNDS + ')', 'info', 2600);
         var res = await localCall('/payload', {
           method: 'POST',
           body: { repo: repoName, deltaOnly: true, files: mentions, instruction: loop.instruction },
@@ -772,8 +804,59 @@
       return;
     }
 
+    if (/@part\d+\b/i.test(fullReply) && loop.deltaRounds < MAX_DELTA_ROUNDS) {
+      var pSig = 'part-nudge:' + loop.deltaRounds;
+      if (pSig === loop.lastReplySig) return;
+      loop.lastReplySig = pSig;
+      loop.deltaRounds++;
+      flash('APK DELTA', 'Redirecting @partN -> exact @filepath tags...', 'warn', 2600);
+      if (!sendToAiPane('There are no @partN chunks. Reply ONLY with exact @filepath paths from ' + repoName + ' (no questions), or output the complete ===SPLIT===/===BLOCK=== patch now.')) {
+        clearLoop();
+      }
+      return;
+    }
+
     flash('APK', 'AI reply had no ===SPLIT===/===BLOCK===/===DELETE=== patch', 'warn', 3800);
     clearLoop();
+  }
+
+  window.addEventListener('message', async function (e) {
+    var d = e.data;
+    if (!d || typeof d !== 'object') return;
+
+    var activeLoopRepo = window.__apkLoopRepo || '';
+    var hasApkTarget = !!(activeLoopRepo || (state.isApkMode && state.activeRepo && APK_REPOS[state.activeRepo]));
+    if (!hasApkTarget) return;
+
+    if (activeLoopRepo && typeof d.aiError === 'string' && d.aiError) {
+      clearAutoPatchTimer();
+      flash('APK AI', 'AI error: ' + d.aiError.slice(0, 90), 'err', 4500);
+      clearLoop();
+      return;
+    }
+
+    if (d.aiStreaming === true) {
+      clearAutoPatchTimer();
+      return;
+    }
+
+    if (typeof d.aiReply !== 'string' || loop.busy || state.activeJob) return;
+
+    if (d.aiFinal === true) {
+      clearAutoPatchTimer();
+      await processAiPatchOrDelta(d, false);
+      return;
+    }
+
+    // Auto-apply settled patches even from manual Gemini replies (nutsOn=false)
+    if (extractPatchFromReply(d)) {
+      clearAutoPatchTimer();
+      var delay = d.aiReply.indexOf('===END_PATCH===') >= 0 ? 250 : 900;
+      autoPatchTimer = setTimeout(function () {
+        autoPatchTimer = 0;
+        processAiPatchOrDelta(d, true);
+      }, delay);
+    }
   });
 
   function wireLocalWs() {
@@ -836,7 +919,6 @@
         '<button type="button" id="apk-btn-rollback" class="apk-btn sm" title="Restore selected micro-version tag with GitHub parity">ROLLBACK</button>' +
         '<label class="apk-chk" title="Also run Gradle assembleDebug + ADB install + launch after rollback"><input type="checkbox" id="apk-rb-build">REBUILD</label>' +
         '<button type="button" id="apk-btn-baseline" class="apk-btn sm" title="Sync + Gradle assembleDebug + ADB install + safeGrant + launch">BASELINE BUILD</button>' +
-        '<button type="button" id="apk-btn-apply-clip" class="apk-btn sm" title="Manually apply ===SPLIT===/===BLOCK=== patch from clipboard">APPLY CLIP</button>' +
         '<span id="apk-job-label">IDLE</span>' +
       '</div>' +
       '<div id="apk-cmd-bar">' +
@@ -867,7 +949,6 @@
     ui.rbBtn = document.getElementById('apk-btn-rollback');
     ui.rbBuildChk = document.getElementById('apk-rb-build');
     ui.baselineBtn = document.getElementById('apk-btn-baseline');
-    ui.applyClipBtn = document.getElementById('apk-btn-apply-clip');
     ui.jobLabel = document.getElementById('apk-job-label');
     ui.targetBadge = document.getElementById('apk-target-badge');
     ui.standbyPill = document.getElementById('apk-standby-pill');
@@ -985,18 +1066,6 @@
       runBaselineSync(state.activeRepo, { build: true, variant: 'debug', install: true });
     });
 
-    ui.applyClipBtn.addEventListener('click', async function () {
-      var text = '';
-      try { text = await navigator.clipboard.readText(); } catch (e) {}
-      var patch = extractPatchFromReply(text);
-      if (!patch) {
-        flash('APPLY CLIP', 'No ===SPLIT===/===BLOCK===/===DELETE=== patch in clipboard', 'warn', 3200);
-        return;
-      }
-      loop.repo = state.activeRepo;
-      loop.attempt = 1;
-      await applyPatch(state.activeRepo, patch, 'Clipboard APK patch');
-    });
 
     // React to repo dropdown switches & registry updates
     window.addEventListener('extos-target-changed', function () { syncTargetFromRegistry(true); });
