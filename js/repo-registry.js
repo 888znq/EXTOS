@@ -1329,8 +1329,10 @@
   function sendToAiPane(payload) {
     var txt = String(payload || '');
     try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).catch(function () {}); } catch (e) {}
-    if (txt.length > 120000) {
-      toast('\u26A0 Payload too large (' + Math.round(txt.length / 1000) + 'k) - copied, use @file tags', 5000);
+    if (txt.length > 400000) {
+      var msg = 'Payload too large (' + Math.round(txt.length / 1000) + 'k > 400k) - copied, request fewer @files';
+      flash('AI PAYLOAD', msg, 'err', 5000);
+      toast('\u26A0 ' + msg, 5000);
       return false;
     }
     var w = findAiWin();
@@ -1463,10 +1465,14 @@
     if (extra.length && loopState.tagRounds < 3) {
       var dSig = 'delta:' + extra.join(',');
       if (dSig === loopState.lastReplySig) return;
-      loopState.lastReplySig = dSig;
-      loopState.tagRounds++;
-      flash(rec.name, 'Sending ' + extra.length + ' requested file(s) -> Gemini', 'info', 2200);
-      sendToAiPane(buildPrompt(repoId, loopState.instruction, extra));
+      var deltaPayload = buildPrompt(repoId, loopState.instruction, extra);
+      if (sendToAiPane(deltaPayload)) {
+        loopState.lastReplySig = dSig;
+        loopState.tagRounds++;
+        flash(rec.name, 'Sending ' + extra.length + ' requested file(s) -> Gemini', 'info', 2200);
+      } else {
+        flash(rec.name, 'Failed to send ' + extra.length + ' file(s) to Gemini (check payload size / AI pane)', 'err', 4500);
+      }
     } else if (/@part\d+\b/i.test(reply) && loopState.tagRounds < 3) {
       loopState.tagRounds++;
       flash(rec.name, 'Redirecting @partN -> exact @filepath tags...', 'warn', 2400);
