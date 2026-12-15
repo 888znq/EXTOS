@@ -112,6 +112,52 @@
     return !!(agentUp && adbOk && gitSt.synced);
   }
 
+  function isCloudFallback() {
+    return !state.healthOk && !!(window.UniversalRepo && typeof window.UniversalRepo.runLoop === 'function');
+  }
+
+  async function triggerCloudWorkflowBuild(repoName) {
+    var target = repoName || state.activeRepo;
+    if (!target || !APK_REPOS[target]) return false;
+    var actionsUrl = 'https://github.com/888znq/' + target + '/actions/workflows/build-apk.yml';
+    var tok = '';
+    try {
+      tok = localStorage.getItem('split-view:gh-token') || localStorage.getItem('split-view:bot-gh-token') || '';
+    } catch (e) {}
+    if (!tok) {
+      flash('CLOUD BUILD', 'Opening GitHub Actions for ' + target, 'info', 2800);
+      window.open(actionsUrl, '_blank', 'noopener');
+      return false;
+    }
+    setActiveJob('cloud-build', target);
+    try {
+      var resp = await fetch('https://api.github.com/repos/888znq/' + target + '/actions/workflows/build-apk.yml/dispatches', {
+        method: 'POST',
+        headers: {
+          'Authorization': 'Bearer ' + tok,
+          'Accept': 'application/vnd.github+json',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ ref: 'main' })
+      });
+      if (resp.status === 204 || resp.ok) {
+        logLocal('CLOUD', 'Dispatched build-apk.yml on 888znq/' + target + ' (main)', 'ok');
+        flash('CLOUD BUILD', 'Triggered build-apk.yml on GitHub Actions for ' + target, 'ok', 3600);
+        window.open(actionsUrl, '_blank', 'noopener');
+        return true;
+      }
+      var errTxt = await resp.text().catch(function () { return ''; });
+      flash('CLOUD BUILD', 'Dispatch HTTP ' + resp.status + (errTxt ? ': ' + errTxt.slice(0, 70) : ''), 'warn', 4200);
+      window.open(actionsUrl, '_blank', 'noopener');
+      return false;
+    } catch (e) {
+      flash('CLOUD BUILD', e.message, 'err', 3800);
+      return false;
+    } finally {
+      setActiveJob(null);
+    }
+  }
+
   function setActiveJob(kind, repoName) {
     state.activeJob = kind ? { kind: kind, repo: repoName || state.activeRepo, startedAt: Date.now() } : null;
     render();
@@ -236,22 +282,26 @@
 
     if (!apk) return;
 
+    var cloudMode = isCloudFallback();
+
     // Gate 1: ADB ZA222WD3BP
     var adbOk = !!(state.adb && state.adb.ok && state.adb.serial === BOUND_SERIAL);
     if (ui.gateAdb) {
       ui.gateAdb.classList.toggle('green', adbOk);
       ui.gateAdb.classList.toggle('busy', state.checkingGates);
       ui.gateAdbLbl.textContent = '1. ADB ' + BOUND_SERIAL;
-      ui.gateAdbVal.textContent = adbOk ? 'READY' : String((state.adb && state.adb.state) || 'OFF').toUpperCase();
+      ui.gateAdbVal.textContent = adbOk ? 'READY' : (cloudMode ? 'CLOUD MODE' : String((state.adb && state.adb.state) || 'OFF').toUpperCase());
     }
 
-    // Gate 2: GitHub Sync HEAD
+    // Gate 2: GitHub Sync HEAD (or GH API in Cloud CI mode)
     var g = getRepoGitState(repo);
     if (ui.gateGh) {
-      ui.gateGh.classList.toggle('green', g.synced);
+      ui.gateGh.classList.toggle('green', cloudMode || g.synced);
       ui.gateGh.classList.toggle('busy', state.checkingGates);
       ui.gateGhLbl.textContent = '2. GH SYNC';
-      if (g.synced) {
+      if (cloudMode) {
+        ui.gateGhVal.textContent = 'GH API';
+      } else if (g.synced) {
         ui.gateGhVal.textContent = g.localHead;
       } else if (g.dirtyCount > 0) {
         ui.gateGhVal.textContent = 'DIRTY(' + g.dirtyCount + ')';
@@ -264,15 +314,23 @@
       }
     }
 
-    // Gate 3: Strict AND Engine Armed
+    // Gate 3: Strict AND Engine Armed (or Cloud CI Fallback when 4888 offline)
     var armed = isEngineArmed(repo);
     if (ui.gateArmed) {
-      ui.gateArmed.classList.toggle('green', armed);
+      ui.gateArmed.classList.toggle('green', armed || cloudMode);
       ui.gateArmedLbl.textContent = '3. ENGINE';
       if (armed) ui.gateArmedVal.textContent = 'ARMED';
+      else if (cloudMode) ui.gateArmedVal.textContent = 'CLOUD CI';
       else if (!state.healthOk || state.wsState !== 'connected') ui.gateArmedVal.textContent = 'AGENT OFF';
       else if (!adbOk) ui.gateArmedVal.textContent = 'NO ADB';
       else ui.gateArmedVal.textContent = 'SYNC REQ';
+    }
+
+    if (ui.baselineBtn) {
+      ui.baselineBtn.textContent = cloudMode ? 'CLOUD BUILD' : 'BASELINE BUILD';
+      ui.baselineBtn.title = cloudMode
+        ? 'Dispatch GitHub Actions build-apk.yml in the cloud (local agent 4888 offline)'
+        : 'Sync + Gradle assembleDebug + ADB install + safeGrant + launch';
     }
 
     renderVersionsSelect();
@@ -375,7 +433,11 @@
             refreshVersions(state.activeRepo, false)
           ]);
         } else if (announce) {
-          flash('AGENT', 'Local APK Agent (127.0.0.1:4888) is offline', 'err', 3500);
+          if (isCloudFallback()) {
+            flash('CLOUD CI', 'Local agent (4888) offline — GitHub Actions Cloud Build active', 'info', 3000);
+          } else {
+            flash('AGENT', 'Local APK Agent (127.0.0.1:4888) is offline', 'err', 3500);
+          }
         }
       } finally {
         state.checkingGates = false;
@@ -575,6 +637,11 @@
       await refreshAllGates(false);
     }
     if (!isEngineArmed(target)) {
+      if (isCloudFallback()) {
+        logLocal('CLOUD', target + ': Local agent offline -> routing via GitHub Actions Cloud CI', 'ok');
+        flash('CLOUD CI', target + ': Pushing via GitHub API -> Actions build-apk.yml', 'info', 2800);
+        return await window.UniversalRepo.runLoop('888znq/' + target, instr, true);
+      }
       var g = getRepoGitState(target);
       var reason = (!state.healthOk || state.wsState !== 'connected')
         ? 'Local APK Agent (127.0.0.1:4888) is offline'
@@ -764,7 +831,9 @@
 
   async function processAiPatchOrDelta(d, fromDebounce) {
     if (!d || typeof d !== 'object' || loop.busy || state.activeJob) return;
+    if (window.__uniLoopRepo) return;
     var activeLoopRepo = window.__apkLoopRepo || '';
+    if (!activeLoopRepo && isCloudFallback()) return;
     var fallbackRepo = (!activeLoopRepo && state.isApkMode && state.activeRepo && APK_REPOS[state.activeRepo])
       ? state.activeRepo
       : '';
@@ -1114,13 +1183,26 @@
     document.getElementById('apk-log-clear').addEventListener('click', clearLogs);
     document.getElementById('apk-log-close').addEventListener('click', function () { setLogOpen(false); });
 
-    // Gate 1: ADB refresh
-    ui.gateAdb.addEventListener('click', function () {
+    // Gate 1: ADB refresh (re-probes local agent first in Cloud CI mode)
+    ui.gateAdb.addEventListener('click', async function () {
+      if (isCloudFallback()) {
+        await refreshAllGates(true);
+        return;
+      }
       refreshAdb(true);
     });
 
-    // Gate 2: GitHub parity sync
+    // Gate 2: GitHub parity sync (or direct GitHub API sync in Cloud CI mode)
     ui.gateGh.addEventListener('click', async function () {
+      if (isCloudFallback() && state.activeRepo) {
+        try {
+          await window.UniversalRepo.syncRepo('888znq/' + state.activeRepo, true);
+          flash('GH API', state.activeRepo + ' synced from GitHub (Cloud CI)', 'ok', 2400);
+        } catch (e) {
+          flash('GH API', 'Sync failed: ' + e.message, 'err', 3600);
+        }
+        return;
+      }
       var g = await refreshGitStatus(state.activeRepo);
       if (!g.synced) {
         await runBaselineSync(state.activeRepo, { build: false, install: false });
@@ -1141,9 +1223,19 @@
       }
     });
 
-    ui.rbBtn.addEventListener('click', runRollback);
+    ui.rbBtn.addEventListener('click', function () {
+      if (isCloudFallback()) {
+        flash('ROLLBACK', 'Micro-version tag rollback requires local APK_AGENT (127.0.0.1:4888)', 'warn', 3400);
+        return;
+      }
+      runRollback();
+    });
 
     ui.baselineBtn.addEventListener('click', function () {
+      if (isCloudFallback()) {
+        triggerCloudWorkflowBuild(state.activeRepo);
+        return;
+      }
       runBaselineSync(state.activeRepo, { build: true, variant: 'debug', install: true });
     });
 
@@ -1171,6 +1263,7 @@
     applyPatch: applyPatch,
     runRollback: runRollback,
     isArmed: isEngineArmed,
+    isCloudMode: isCloudFallback,
     openLogs: setLogOpen,
     getState: function () { return Object.assign({}, state, { loop: Object.assign({}, loop) }); }
   };

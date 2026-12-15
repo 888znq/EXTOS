@@ -18,7 +18,7 @@
   var TOK_FILE_OPEN = '==== FILE: ';
   var TOK_FILE_CLOSE = ' ====';
 
-  var TEXT_EXT = /\.(js|mjs|cjs|ts|tsx|jsx|html|htm|css|json|md|txt|yml|yaml|svg|xml|gradle|kt|java|py|sh|ps1)$/i;
+  var TEXT_EXT = /\.(js|mjs|cjs|ts|tsx|jsx|html|htm|css|json|md|txt|yml|yaml|svg|xml|gradle|kts|properties|pro|kt|java|py|sh|ps1)$/i;
   var SKIP_PATH = /(^|\/)(node_modules|\.git|dist|build|backups|pull_backups|_to_delete|\.devpatch)\/|package-lock\.json$/i;
   var PROTECTED_RE = /^(devpatch\.js|supervisor\.js|public\/dev\.html|package-lock\.json|config\.js)$/i;
   var APK_REPOS = { 'selfpatch-apk': true, 'ptt-apk': true };
@@ -1348,7 +1348,7 @@
     }
   }
 
-  async function runLoop(repoId, promptText) {
+  async function runLoop(repoId, promptText, forceCloud) {
     var rec = resolveTarget(repoId);
     if (!rec) return false;
     if (rec.kind === 'extos' && typeof window.devPayloadClick === 'function') {
@@ -1356,7 +1356,7 @@
       if (ins && promptText) ins.value = promptText;
       return window.devPayloadClick();
     }
-    if (rec.kind === 'apk') {
+    if (rec.kind === 'apk' && !forceCloud) {
       if (window.ApkBridge && typeof window.ApkBridge.runLoop === 'function') {
         return window.ApkBridge.runLoop(rec.name, promptText || '');
       }
@@ -1425,7 +1425,8 @@
     var fallbackRec = null;
     if (!activeRepoId) {
       var cand = resolveTarget(selectedId);
-      if (cand && cand.kind !== 'extos' && cand.kind !== 'apk') fallbackRec = cand;
+      var apkCloudOk = !!(cand && cand.kind === 'apk' && window.ApkBridge && typeof window.ApkBridge.isCloudMode === 'function' && window.ApkBridge.isCloudMode());
+      if (cand && cand.kind !== 'extos' && (cand.kind !== 'apk' || apkCloudOk)) fallbackRec = cand;
     }
     var repoId = activeRepoId || (fallbackRec ? fallbackRec.id : '');
     var rec = repoId ? registry[repoId] : null;
@@ -1506,7 +1507,8 @@
     }
 
     var cand = activeRepoId ? registry[activeRepoId] : resolveTarget(selectedId);
-    if (!cand || cand.kind === 'extos' || cand.kind === 'apk') return;
+    var apkCloudStreamOk = !!(cand && cand.kind === 'apk' && (activeRepoId || (window.ApkBridge && typeof window.ApkBridge.isCloudMode === 'function' && window.ApkBridge.isCloudMode())));
+    if (!cand || cand.kind === 'extos' || (cand.kind === 'apk' && !apkCloudStreamOk)) return;
     var patchSrc = extractUniPatchSrc(d);
     if (parsePatch(patchSrc).length) {
       clearUniAutoTimer();
