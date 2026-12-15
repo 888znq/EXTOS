@@ -1,7 +1,7 @@
 // extos-chrome-shim.js — Transparent Cloud Runtime Bridge for EXT OS.
 // When EXT OS runs from Render inside the Thin Bridge extension shell, this shims the exact chrome.* APIs
-// used by EXT OS (cookies, declarativeNetRequest, windows, tabs, runtime, storage) over postMessage RPC
-// AND keeps a live /ws-bridge connection for zero-touch hot-reload whenever you push an update.
+// used by EXT OS (cookies, declarativeNetRequest, windows, tabs, runtime, storage) over postMessage RPC,
+// proxies local APK agent HTTP/WebSocket traffic through THN, AND keeps a live /ws-bridge connection.
 (function (global) {
   "use strict";
 
@@ -18,9 +18,72 @@
 
   if (isNativeExtension) return;
 
+  var LOCAL_AGENT_ORIGIN = "http://127.0.0.1:4888";
+  var LOCAL_AGENT_WS = "ws://127.0.0.1:4888/ws";
+
   var pending = new Map();
   var onMsgListeners = [];
+  var localEventListeners = [];
+  var localWsState = "disconnected";
+  var standaloneLocalWs = null;
+  var standaloneLocalRetryMs = 1500;
+  var standaloneLocalTimer = null;
   var seq = 0;
+
+  function emitLocalEvent(evObj) {
+    if (!evObj || typeof evObj !== "object") return;
+    if (evObj.type === "ws_state" && evObj.state) localWsState = evObj.state;
+    localEventListeners.forEach(function (fn) {
+      try { fn(evObj); } catch (e) {}
+    });
+    try {
+      global.dispatchEvent(new CustomEvent("extos:local-event", { detail: evObj }));
+    } catch (e) {}
+  }
+
+  function connectStandaloneLocalWs(force) {
+    if (global.parent !== global) return;
+    if (!force && standaloneLocalWs && (standaloneLocalWs.readyState === 0 || standaloneLocalWs.readyState === 1)) {
+      return;
+    }
+    clearTimeout(standaloneLocalTimer);
+    if (standaloneLocalWs) {
+      try {
+        standaloneLocalWs.onopen = null;
+        standaloneLocalWs.onmessage = null;
+        standaloneLocalWs.onclose = null;
+        standaloneLocalWs.onerror = null;
+        standaloneLocalWs.close();
+      } catch (e) {}
+      standaloneLocalWs = null;
+    }
+    if (force) standaloneLocalRetryMs = 1500;
+    emitLocalEvent({ type: "ws_state", state: "connecting", ts: Date.now() });
+    var ws;
+    try { ws = new WebSocket(LOCAL_AGENT_WS); } catch (e) {
+      emitLocalEvent({ type: "ws_state", state: "disconnected", ts: Date.now() });
+      standaloneLocalTimer = setTimeout(function () { connectStandaloneLocalWs(false); }, standaloneLocalRetryMs);
+      standaloneLocalRetryMs = Math.min(8000, Math.round(standaloneLocalRetryMs * 1.4));
+      return;
+    }
+    standaloneLocalWs = ws;
+    ws.onopen = function () {
+      standaloneLocalRetryMs = 1500;
+      emitLocalEvent({ type: "ws_state", state: "connected", ts: Date.now() });
+    };
+    ws.onmessage = function (ev) {
+      var m;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m && typeof m === "object") emitLocalEvent(m);
+    };
+    ws.onclose = function () {
+      if (standaloneLocalWs === ws) standaloneLocalWs = null;
+      emitLocalEvent({ type: "ws_state", state: "disconnected", ts: Date.now() });
+      standaloneLocalTimer = setTimeout(function () { connectStandaloneLocalWs(false); }, standaloneLocalRetryMs);
+      standaloneLocalRetryMs = Math.min(8000, Math.round(standaloneLocalRetryMs * 1.4));
+    };
+    ws.onerror = function () { try { ws.close(); } catch (e) {} };
+  }
 
   global.addEventListener("message", function (ev) {
     var d = ev.data;
@@ -35,6 +98,10 @@
       onMsgListeners.forEach(function (fn) {
         try { fn(d.event, { id: "thin-bridge" }, function () {}); } catch (e) {}
       });
+      return;
+    }
+    if (d.__extosLocalEvent && d.event) {
+      emitLocalEvent(d.event);
     }
   });
 
@@ -68,6 +135,55 @@
         pending.delete(reqId);
         reject(e);
       }
+    });
+  }
+
+  function defaultLocalTimeout(pathOrUrl) {
+    var s = String(pathOrUrl || "");
+    if (/\/(repo\/baseline|apply|rollback)(\?|$)/.test(s)) return 960000;
+    return 30000;
+  }
+
+  function localFetch(pathOrUrl, opts) {
+    var o = opts || {};
+    var pathStr = String(pathOrUrl || "/health");
+    var method = String(o.method || (o.body !== undefined ? "POST" : "GET")).toUpperCase();
+    var timeoutMs = Math.max(1000, Math.min(960000, Number(o.timeoutMs) || defaultLocalTimeout(pathStr)));
+
+    if (global.parent !== global) {
+      return rpc("local.fetch", {
+        path: pathStr,
+        method: method,
+        body: o.body,
+        headers: o.headers || {},
+        timeoutMs: timeoutMs
+      }, timeoutMs + 5000);
+    }
+
+    var url = new URL(pathStr, LOCAL_AGENT_ORIGIN).toString();
+    var headers = Object.assign({}, o.headers || {});
+    var init = { method: method, headers: headers, cache: "no-store" };
+    if (method === "POST" && o.body !== undefined) {
+      if (typeof o.body === "string") {
+        init.body = o.body;
+      } else {
+        init.body = JSON.stringify(o.body);
+        if (!headers["Content-Type"] && !headers["content-type"]) {
+          headers["Content-Type"] = "application/json";
+        }
+      }
+    }
+    var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, timeoutMs) : null;
+    if (ctrl) init.signal = ctrl.signal;
+    return fetch(url, init).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) {}
+        return { ok: res.ok, status: res.status, data: data, text: text };
+      });
+    }).finally(function () {
+      if (timer) clearTimeout(timer);
     });
   }
 
@@ -189,8 +305,39 @@
   global.EXTOSBridge = {
     isInThinBridge: function () { return global.parent !== global; },
     rpc: rpc,
-    sandboxEval: function (code, context) { return rpc("sandbox.eval", { code: code, context: context || {} }); }
+    sandboxEval: function (code, context) { return rpc("sandbox.eval", { code: code, context: context || {} }); },
+    localFetch: localFetch,
+    localWsState: function () { return localWsState; },
+    localWsReconnect: function () {
+      if (global.parent !== global) return rpc("local.wsReconnect", {}, 5000);
+      connectStandaloneLocalWs(true);
+      return Promise.resolve({ state: localWsState });
+    },
+    onLocalEvent: function (fn) {
+      if (typeof fn !== "function") return function () {};
+      if (localEventListeners.indexOf(fn) < 0) localEventListeners.push(fn);
+      if (global.parent === global) {
+        connectStandaloneLocalWs(false);
+      } else {
+        rpc("local.wsState", {}, 3000).then(function (d) {
+          if (d && d.state) {
+            localWsState = d.state;
+            try { fn({ type: "ws_state", state: localWsState, ts: Date.now() }); } catch (e) {}
+          }
+        }).catch(function () {});
+      }
+      return function () {
+        var i = localEventListeners.indexOf(fn);
+        if (i >= 0) localEventListeners.splice(i, 1);
+      };
+    }
   };
+
+  if (global.parent !== global) {
+    rpc("local.wsState", {}, 3000).then(function (d) {
+      if (d && d.state) localWsState = d.state;
+    }).catch(function () {});
+  }
 
   // Live /ws-bridge client on the EXTOS Render host (instant hot-reload after patch/redeploy)
   (function initLiveCloudWs() {
