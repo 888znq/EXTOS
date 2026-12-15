@@ -172,11 +172,33 @@
 
     ui.dock.classList.toggle('apk-mode', apk);
 
-    // Target badge
+    // Permanent bottom-left repo toggle dropdown
     if (ui.targetBadge) {
-      ui.targetBadge.textContent = apk ? ('APK:' + repo) : (rec.name || 'EXTOS');
+      var opts = (window.UniversalRepo && typeof window.UniversalRepo.getTargetOptions === 'function')
+        ? window.UniversalRepo.getTargetOptions()
+        : [
+            { id: '888znq/EXTOS', label: 'EXTOS [OS]', kind: 'extos' },
+            { id: '888znq/selfpatch-apk', label: 'selfpatch-apk [APK]', kind: 'apk' },
+            { id: '888znq/ptt-apk', label: 'ptt-apk [APK]', kind: 'apk' }
+          ];
+      var sig = opts.map(function (o) { return o.id + '|' + o.label; }).join('\n');
+      if (ui.targetBadge.dataset.optSig !== sig) {
+        ui.targetBadge.textContent = '';
+        for (var oi = 0; oi < opts.length; oi++) {
+          var optEl = document.createElement('option');
+          optEl.value = opts[oi].id;
+          optEl.textContent = opts[oi].label;
+          ui.targetBadge.appendChild(optEl);
+        }
+        ui.targetBadge.dataset.optSig = sig;
+      }
+      var selId = (window.UniversalRepo && typeof window.UniversalRepo.getSelectedId === 'function')
+        ? window.UniversalRepo.getSelectedId()
+        : rec.id;
+      var wantVal = opts.some(function (o) { return o.id === selId && o.id !== '__sync_repos__'; }) ? selId : rec.id;
+      if (wantVal && ui.targetBadge.value !== wantVal) ui.targetBadge.value = wantVal;
       ui.targetBadge.classList.toggle('non-apk', !apk);
-      ui.targetBadge.title = 'Active Target: ' + rec.id + ' (' + rec.kind + ') — click to focus repo selector';
+      ui.targetBadge.title = 'Target Repo: ' + rec.id + ' (' + rec.kind + ') — switch repo or right-click to link live URL';
     }
 
     // Safe standby pill (shown when switched away from APK while local job still runs)
@@ -931,7 +953,7 @@
         '<span id="apk-job-label">IDLE</span>' +
       '</div>' +
       '<div id="apk-cmd-bar">' +
-        '<button type="button" id="apk-target-badge" title="Active target repo">EXTOS</button>' +
+        '<select id="apk-target-badge" aria-label="Switch target repository" title="Switch target repo (Right-click to link live URL)"></select>' +
         '<button type="button" id="apk-standby-pill" title="Active local APK job running safely in background — click for live logs"></button>' +
         '<button type="button" id="apk-btn-mic" class="apk-btn" title="Voice Live Mic (Shift+click = update Gemini key)">MIC</button>' +
         '<input type="text" id="apk-cmd-input" placeholder="Command or @file instruction..." autocomplete="off" spellcheck="false">' +
@@ -1001,10 +1023,29 @@
 
     ui.payloadBtn.addEventListener('click', triggerUnifiedPayload);
 
-    // Voice Live Mic button
+    // Unified Bottom-Bar Gemini Live Mic button (replaces hidden #ext-voice-bar)
+    function syncBottomMicState(stOpt) {
+      if (!ui.micBtn) return;
+      var st = stOpt || (window.ExtGeminiLive && typeof window.ExtGeminiLive.getState === 'function' ? window.ExtGeminiLive.getState() : 'idle');
+      ui.micBtn.classList.toggle('active', st !== 'idle');
+      ui.micBtn.classList.toggle('dv-wait', st === 'connecting');
+      ui.micBtn.classList.toggle('dv-rec', st === 'live');
+      ui.micBtn.classList.toggle('dv-speak', st === 'speaking');
+      ui.micBtn.textContent = st === 'connecting' ? 'MIC...' : (st === 'speaking' ? 'SPEAK' : (st === 'live' ? 'LIVE' : 'MIC'));
+      ui.micBtn.title = st === 'idle'
+        ? 'Gemini Live Voice — speak & write prompt (Shift+click = update API key)'
+        : ('Gemini Live: ' + st.toUpperCase() + ' — click to end session');
+    }
+
     ui.micBtn.addEventListener('click', function (ev) {
       if (ev.shiftKey && window.ExtGeminiLive && typeof window.ExtGeminiLive.updateKey === 'function') {
         window.ExtGeminiLive.updateKey();
+        return;
+      }
+      if (window.ExtGeminiLive && typeof window.ExtGeminiLive.toggle === 'function') {
+        var useBot = !!(window.__botPaneKey && typeof visibleKeys === 'function' && visibleKeys().indexOf(window.__botPaneKey) >= 0 && typeof focusKey !== 'undefined' && focusKey === window.__botPaneKey);
+        window.ExtGeminiLive.toggle(useBot ? window.__botPaneKey : '');
+        setTimeout(function () { syncBottomMicState(); }, 40);
         return;
       }
       var topMic = document.getElementById('dev-btn-voice');
@@ -1017,18 +1058,49 @@
       }
     });
 
-    // Mirror top mic active class onto bottom mic button
+    window.addEventListener('extos-voice-state', function (ev) {
+      syncBottomMicState(ev && ev.detail ? ev.detail.state : '');
+    });
     setInterval(function () {
-      var topMic = document.getElementById('dev-btn-voice');
-      if (topMic && ui.micBtn) {
-        var on = topMic.classList.contains('dv-on') || topMic.classList.contains('listening') || topMic.classList.contains('active');
-        ui.micBtn.classList.toggle('active', on);
+      syncBottomMicState();
+      if (topInput && ui.input && document.activeElement !== ui.input && topInput.value !== ui.input.value) {
+        ui.input.value = topInput.value;
       }
-    }, 500);
+    }, 350);
 
-    ui.targetBadge.addEventListener('click', function () {
-      var sel = document.getElementById('dev-repo-select');
-      if (sel) { sel.focus(); }
+    // Permanent bottom-left repo toggle events
+    ui.targetBadge.addEventListener('pointerdown', function () {
+      if (window.UniversalRepo && typeof window.UniversalRepo.syncRegistry === 'function') {
+        window.UniversalRepo.syncRegistry(false).catch(function () {});
+      }
+    });
+    ui.targetBadge.addEventListener('focus', function () {
+      if (window.UniversalRepo && typeof window.UniversalRepo.syncRegistry === 'function') {
+        window.UniversalRepo.syncRegistry(false).catch(function () {});
+      }
+    });
+    ui.targetBadge.addEventListener('change', function () {
+      var val = ui.targetBadge.value;
+      if (!window.UniversalRepo) return;
+      if (val === '__sync_repos__') {
+        render();
+        if (typeof window.UniversalRepo.syncRegistry === 'function') {
+          window.UniversalRepo.syncRegistry(true).catch(function () {});
+        }
+        return;
+      }
+      if (typeof window.UniversalRepo.setSelectedId === 'function') {
+        window.UniversalRepo.setSelectedId(val);
+      }
+      var r = getActiveTarget();
+      flash('TARGET', (val === '__auto__' ? ('AUTO -> ' + r.name) : r.name) + ' (' + r.kind + ')', 'info', 2000);
+    });
+    ui.targetBadge.addEventListener('contextmenu', function (ev) {
+      ev.preventDefault();
+      var topSel = document.getElementById('dev-repo-select');
+      if (topSel) {
+        topSel.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      }
     });
 
     ui.standbyPill.addEventListener('click', function () {

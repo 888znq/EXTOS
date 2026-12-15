@@ -491,6 +491,16 @@
         }
       }
     }
+    if (!targetKey && typeof addPane === 'function') {
+      try {
+        var aiRefKey = (window.__aiPaneKey && vis.indexOf(window.__aiPaneKey) >= 0) ? window.__aiPaneKey : (vis[0] || fk || 'top');
+        var addedPane = addPane(aiRefKey, true);
+        if (addedPane && addedPane.key) {
+          targetKey = addedPane.key;
+          vis = getVisiblePaneKeys();
+        }
+      } catch (eAdd) {}
+    }
     if (!targetKey || !ps[targetKey] || !ps[targetKey].view) return false;
 
     var targetPane = ps[targetKey];
@@ -522,6 +532,48 @@
     }
   }
 
+  function collapseToAiPaneOnly() {
+    var aiRe = /^https:\/\/(?:gemini\.google\.com|chatgpt\.com|claude\.ai|aistudio\.google\.com|chat\.deepseek\.com|grok\.com)\b/i;
+    var ps = getPanesMap();
+    var vis = getVisiblePaneKeys();
+    var allKeys = Object.keys(ps);
+    function isAi(k) {
+      if (window.__aiPaneKey && k === window.__aiPaneKey) return true;
+      if (window.__aiReadyPanes && window.__aiReadyPanes[k]) return true;
+      var p = ps[k];
+      var src = (p && p.view) ? (p.view.getAttribute('src') || p.view.src || '') : '';
+      return aiRe.test(src) || (typeof window.__isAiUrl === 'function' && window.__isAiUrl(src));
+    }
+    var aiKey = '';
+    for (var i = 0; i < vis.length; i++) { if (isAi(vis[i])) { aiKey = vis[i]; break; } }
+    if (!aiKey) {
+      for (var j = 0; j < allKeys.length; j++) { if (isAi(allKeys[j])) { aiKey = allKeys[j]; break; } }
+    }
+    if (!aiKey) return false;
+    if (vis.length === 1 && vis[0] === aiKey) {
+      try { if (typeof setFocus === 'function') setFocus(aiKey); } catch (e0) {}
+      return true;
+    }
+    try {
+      if (typeof state !== 'undefined' && state && typeof leafNode === 'function' && typeof renderLayout === 'function') {
+        vis.forEach(function (k) {
+          if (k !== aiKey && typeof retirePane === 'function') retirePane(k, false);
+        });
+        state.layout = leafNode(aiKey);
+        renderLayout();
+        if (typeof setFocus === 'function') setFocus(aiKey);
+        if (typeof persist === 'function') persist();
+        return true;
+      }
+      if (typeof closePane === 'function' && vis.indexOf(aiKey) >= 0) {
+        vis.forEach(function (k) { if (k !== aiKey) closePane(k); });
+        if (typeof setFocus === 'function') setFocus(aiKey);
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function setSelectedId(id) {
     var next = String(id || '__auto__').trim() || '__auto__';
     if (next !== '__auto__' && !registry[next]) {
@@ -532,9 +584,14 @@
     try { localStorage.setItem(LS_ACTIVE, selectedId); } catch (e) {}
     refreshAllTargetSelects();
     var resolved = resolveTarget(selectedId);
-    if (next !== '__auto__' && resolved && resolved.kind !== 'extos' && resolved.kind !== 'apk') {
-      if (resolved.url) openRepoInPane(resolved);
-      else toast('\u26A0 No live URL for ' + resolved.name + ' - right-click the repo dropdown to link one', 4500);
+    if (next !== '__auto__' && resolved) {
+      if (resolved.kind === 'extos' || resolved.kind === 'apk') {
+        collapseToAiPaneOnly();
+      } else if (resolved.url) {
+        openRepoInPane(resolved);
+      } else {
+        toast('\u26A0 No live URL for ' + resolved.name + ' - right-click the bottom-left repo toggle to link one', 4500);
+      }
     }
     if (resolved && resolved.kind !== 'extos' && resolved.kind !== 'apk') {
       syncRepo(resolved.id, false).catch(function () {});

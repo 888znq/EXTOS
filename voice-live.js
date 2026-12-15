@@ -587,6 +587,7 @@
       b.textContent = st === 'connecting' ? '\u23F3' : (st === 'speaking' ? '\uD83D\uDD0A' : (st === 'live' ? '\u23F9' : '\uD83C\uDFA4'));
     }
     if (activeTarget && hooks && hooks.sendPaneState) hooks.sendPaneState(activeTarget, st);
+    try { window.dispatchEvent(new CustomEvent('extos-voice-state', { detail: { state: st } })); } catch (e) {}
     paintHud();
   }
 
@@ -820,7 +821,7 @@
       } else if (fc.name === 'set_prompt') {
         var txt = normalizeDomainSpeech(String(args.prompt || '').trim());
         if (txt) {
-          if (hooks && hooks.writePrompt) hooks.writePrompt(activeTarget, txt);
+          if (hooks && hooks.writePrompt) hooks.writePrompt(activeTarget, txt); var _apkIn = document.getElementById('apk-cmd-input'); if (_apkIn) _apkIn.value = txt;
           log('VOICE-LIVE', 'set_prompt -> ' + txt);
           resObj = { ok: true, written: true, prompt: txt };
         } else {
@@ -828,7 +829,7 @@
         }
       } else if (fc.name === 'trigger_payload') {
         var optPrompt = normalizeDomainSpeech(String(args.prompt || '').trim());
-        if (hooks && hooks.triggerPayload) hooks.triggerPayload(activeTarget, optPrompt);
+        var _apkDock = document.getElementById('apk-dock'); var _apkPay = document.getElementById('apk-btn-payload'); var _apkIn2 = document.getElementById('apk-cmd-input'); if (_apkDock && _apkDock.classList.contains('apk-mode') && _apkPay) { if (optPrompt && _apkIn2) _apkIn2.value = optPrompt; _apkPay.click(); } else if (hooks && hooks.triggerPayload) { hooks.triggerPayload(activeTarget, optPrompt); }
         log('VOICE-LIVE', 'trigger_payload' + (optPrompt ? ' -> ' + optPrompt : ''));
         resObj = { ok: true, payloadClicked: true };
       } else {
