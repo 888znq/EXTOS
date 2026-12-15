@@ -964,8 +964,10 @@
     );
   }
 
+  /* HTML_RENDER_INJECT_FIX_V2 */
   function stripFences(text) {
-    var lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+    var raw = String(text || '').replace(/\r\n/g, '\n').replace(/^[ \t]*===END_PATCH===[ \t]*$/gm, '');
+    var lines = raw.split('\n');
     var fenced = [], cur = null;
     for (var i = 0; i < lines.length; i++) {
       var t = lines[i].trim();
@@ -974,43 +976,88 @@
       cur.push(lines[i]);
     }
     if (cur && cur.length) fenced.push(cur.join('\n'));
-    var hits = fenced.filter(function (f) { return f.indexOf(TOK_SPLIT) >= 0; });
+    var hits = fenced.filter(function (f) {
+      return f.indexOf(TOK_SPLIT) >= 0 || /<<<<<<<\s*SEARCH/i.test(f) || /^[ \t]*={2,}\s*FILE:/im.test(f);
+    });
     if (hits.length) return hits.join('\n' + TOK_BLOCK + '\n');
-    return String(text || '').replace(/\r\n/g, '\n').replace(/^```[\w-]*\n?/gm, '').replace(/^```$/gm, '');
+    return raw.replace(/^```[\w+-]*\n?/gm, '').replace(/^```$/gm, '');
+  }
+
+  function cleanPatchPath(raw) {
+    return String(raw || '').trim()
+      .replace(/^[`'"@\s]+/, '')
+      .replace(/[`'"\s]+$/, '')
+      .replace(/\\/g, '/')
+      .replace(/^\.?\//, '');
   }
 
   function parsePatch(text) {
-    var clean = stripFences(text);
-    var units = clean.split(/={3,}\s*BLOCK[^=\n]*={3,}/i);
+    var clean = stripFences(text).replace(/^[ \t]*===END_PATCH===[ \t]*$/gm, '');
+    var rawUnits = clean.split(/^[ \t]*={3,}\s*BLOCK[^=\n]*={3,}[ \t]*$/im);
+    var units = [];
+    for (var u = 0; u < rawUnits.length; u++) {
+      var parts = rawUnits[u].split(/(?=(?:^|\n)[ \t]*={2,}\s*FILE:\s*.+?\s*={2,}[ \t]*(?:\n|$))/im);
+      for (var p = 0; p < parts.length; p++) {
+        if (parts[p] && parts[p].trim()) units.push(parts[p].trim());
+      }
+    }
     var fileRe = /^[ \t]*={2,}\s*FILE:\s*(.+?)\s*={2,}[ \t]*\n?/im;
     var splitRe = /^[ \t]*={3,}\s*SPLIT\s*={3,}[ \t]*\n?/im;
+    var srRe = /^[ \t]*<{5,}\s*SEARCH[^\n]*\n([\s\S]*?)\n[ \t]*={5,}[ \t]*\n([\s\S]*?)\n[ \t]*>{5,}\s*REPLACE[^\n]*(?:\n|$)/gm;
     var out = [];
     for (var i = 0; i < units.length; i++) {
-      var b = units[i].trim();
-      if (!b) continue;
+      var b = units[i];
       var fm = fileRe.exec(b);
       if (!fm) continue;
-      var fp = fm[1].trim().replace(/\\/g, '/').replace(/^\.?\//, '');
+      var fp = cleanPatchPath(fm[1]);
+      if (!fp) continue;
       var rest = b.slice(fm.index + fm[0].length);
       var sm = splitRe.exec(rest);
-      if (!sm) continue;
-      out.push({
-        path: fp,
-        oldStr: rest.slice(0, sm.index).replace(/^\n+|\n+$/g, ''),
-        newStr: rest.slice(sm.index + sm[0].length).replace(/^\n+|\n+$/g, '')
-      });
+      if (sm) {
+        out.push({
+          path: fp,
+          oldStr: rest.slice(0, sm.index).replace(/^\n+|\n+$/g, ''),
+          newStr: rest.slice(sm.index + sm[0].length).replace(/^\n+|\n+$/g, '')
+        });
+        continue;
+      }
+      srRe.lastIndex = 0;
+      var m, foundSr = false;
+      while ((m = srRe.exec(rest)) !== null) {
+        foundSr = true;
+        out.push({
+          path: fp,
+          oldStr: m[1].replace(/^\n+|\n+$/g, ''),
+          newStr: m[2].replace(/^\n+|\n+$/g, '')
+        });
+      }
+      if (!foundSr && rest.trim() === TOK_DELETE) {
+        out.push({ path: fp, oldStr: '', newStr: TOK_DELETE });
+      }
     }
     return out;
   }
 
-  function checkJsSyntax(fp, code) {
+  function looksLikeEsModule(code) {
+    return /(?:^|\n)[ \t]*(?:import\s+(?:[\w*{}\s,]+\s+from\s+)?['"]|export\s+(?:default|const|let|var|function|async|class|\{|\*))/m.test(String(code || ''));
+  }
+
+  function checkJsSyntax(fp, code, isModule) {
+    var src = String(code || '');
+    if (isModule || looksLikeEsModule(src)) {
+      if (typeof window.devBracketScan === 'function') {
+        var mb = window.devBracketScan(src);
+        if (mb) throw new Error(fp + ': ' + mb);
+      }
+      return;
+    }
     try {
-      new Function(code);
+      new Function(src);
       return;
     } catch (e) {
       if (e instanceof SyntaxError) throw new Error(fp + ': ' + e.message);
       if (typeof window.devBracketScan === 'function') {
-        var sb = window.devBracketScan(code);
+        var sb = window.devBracketScan(src);
         if (sb) throw new Error(fp + ': ' + sb);
       }
     }
@@ -1023,42 +1070,66 @@
       return;
     }
     if (/\.(js|mjs|cjs)$/i.test(fp)) {
-      checkJsSyntax(fp, code);
+      checkJsSyntax(fp, code, /\.mjs$/i.test(fp));
       return;
     }
     if (/\.html?$/i.test(fp)) {
-      var noComments = String(code).replace(/<!--[\s\S]*?-->/g, '');
-      var noScripts = noComments.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
-      if (/<script\b/i.test(noScripts)) throw new Error(fp + ' has an unclosed <script> tag');
-      if (/<\/script>/i.test(noScripts)) throw new Error(fp + ' has an unexpected </script> tag');
-      var noStyles = noScripts.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
-      if (/<style\b/i.test(noStyles)) throw new Error(fp + ' has an unclosed <style> tag');
-      if (/<\/style>/i.test(noStyles)) throw new Error(fp + ' has an unexpected </style> tag');
-      if (prevCode && /<\/html>/i.test(prevCode) && !/<\/html>/i.test(code)) {
+      var html = String(code);
+      if (prevCode && /<\/html>/i.test(prevCode) && !/<\/html>/i.test(html)) {
         throw new Error(fp + ' lost its closing </html> tag');
       }
-      var re = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi, m;
-      while ((m = re.exec(code))) {
-        var attrs = m[1] || '';
-        if (/\bsrc\s*=/i.test(attrs)) continue;
-        var ty = (/\btype\s*=\s*["']?([^"'\s>]*)/i.exec(attrs) || [0, ''])[1].toLowerCase();
-        if (ty && ty !== 'text/javascript' && ty !== 'application/javascript' && ty !== 'module') continue;
-        checkJsSyntax(fp + ' <script>', m[2]);
+      if (typeof DOMParser === 'function') {
+        var doc = new DOMParser().parseFromString(html, 'text/html');
+        var scripts = doc.querySelectorAll('script');
+        for (var si = 0; si < scripts.length; si++) {
+          var sc = scripts[si];
+          if (sc.hasAttribute('src')) continue;
+          var ty = String(sc.getAttribute('type') || '').trim().toLowerCase();
+          if (ty && ty !== 'text/javascript' && ty !== 'application/javascript' && ty !== 'module') continue;
+          var body = sc.textContent || '';
+          if (body.trim()) checkJsSyntax(fp + ' <script#' + (si + 1) + '>', body, ty === 'module');
+        }
       }
     }
   }
 
   function replaceUnique(cur, oldStr, newStr, fp) {
-    var pos = cur.indexOf(oldStr);
+    var hay = String(cur || '').replace(/\r\n/g, '\n');
+    var needle = String(oldStr || '').replace(/\r\n/g, '\n');
+    var repl = String(newStr || '').replace(/\r\n/g, '\n');
+    var pos = hay.indexOf(needle);
     if (pos >= 0) {
-      if (cur.indexOf(oldStr, pos + 1) >= 0) throw new Error('Ambiguous match in ' + fp);
-      return cur.slice(0, pos) + newStr + cur.slice(pos + oldStr.length);
+      if (hay.indexOf(needle, pos + 1) >= 0) throw new Error('Ambiguous match in ' + fp);
+      return hay.slice(0, pos) + repl + hay.slice(pos + needle.length);
     }
-    if (oldStr.length <= 4500) {
-      var esc = oldStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-      var matches = Array.from(cur.matchAll(new RegExp(esc, 'g')));
+    // Line-trimmed unique fallback (handles any block size & indentation drift)
+    var hLines = hay.split('\n');
+    var nLines = needle.split('\n');
+    var nTrim = nLines.map(function (l) { return l.trim(); });
+    if (nTrim.length > 0 && nTrim.some(function (l) { return l.length > 0; })) {
+      var hits = [];
+      for (var i = 0; i <= hLines.length - nTrim.length; i++) {
+        var ok = true;
+        for (var j = 0; j < nTrim.length; j++) {
+          if (hLines[i + j].trim() !== nTrim[j]) { ok = false; break; }
+        }
+        if (ok) {
+          hits.push(i);
+          if (hits.length > 1) break;
+        }
+      }
+      if (hits.length === 1) {
+        var idx = hits[0];
+        var outLines = hLines.slice(0, idx).concat(repl.split('\n'), hLines.slice(idx + nTrim.length));
+        return outLines.join('\n');
+      }
+      if (hits.length > 1) throw new Error('Ambiguous match in ' + fp);
+    }
+    if (needle.length <= 4500) {
+      var esc = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+      var matches = Array.from(hay.matchAll(new RegExp(esc, 'g')));
       if (matches.length === 1) {
-        return cur.slice(0, matches[0].index) + newStr + cur.slice(matches[0].index + matches[0][0].length);
+        return hay.slice(0, matches[0].index) + repl + hay.slice(matches[0].index + matches[0][0].length);
       }
       if (matches.length > 1) throw new Error('Ambiguous match in ' + fp);
     }
@@ -1125,6 +1196,17 @@
         var b = blocks[i];
         if (!b.path || b.path.indexOf('..') >= 0 || PROTECTED_RE.test(b.path)) {
           throw new Error('Protected or invalid path: ' + b.path);
+        }
+        if (!(b.path in staged) && !(b.path in ws) && b.oldStr.trim()) {
+          var _allWs = Object.keys(ws);
+          var _low = b.path.toLowerCase();
+          var _ci = _allWs.filter(function (k) { return k.toLowerCase() === _low; });
+          if (_ci.length === 1) {
+            b.path = _ci[0];
+          } else {
+            var _suf = _allWs.filter(function (k) { return k.toLowerCase().endsWith('/' + _low); });
+            if (_suf.length === 1) b.path = _suf[0];
+          }
         }
         var cur = (b.path in staged) ? staged[b.path] : (ws[b.path] || '');
         if (!(b.path in beforeMap)) beforeMap[b.path] = (b.path in ws) ? ws[b.path] : null;
@@ -1211,7 +1293,8 @@
       ulog('ERROR', 'Universal patch failed (' + rec.id + '): ' + errMsg);
       if (loopState.tries < 3 && window.__uniLoopRepo === rec.id) {
         loopState.tries++;
-        flash(rec.name, 'Patch failed - auto-fix retry ' + loopState.tries + '/3', 'err', 3500);
+        loopState.lastReplySig = '';
+        flash(rec.name, 'Patch failed (' + errMsg.slice(0, 60) + ') - retry ' + loopState.tries + '/3', 'err', 3800);
         var errPrompt = 'PATCH ERROR on ' + rec.id + ' (NOTHING was pushed):\n' + errMsg +
           '\n\nFix the block and resend the complete corrected patch in ONE fenced code block with ==== FILE: <path> ====, ===SPLIT===, and ===END_PATCH=== after the fence.';
         sendToAiPane(errPrompt);
@@ -1317,33 +1400,56 @@
     return true;
   }
 
-  window.addEventListener('message', function (e) {
-    var d = e.data;
-    if (!d || typeof d !== 'object' || !window.__uniLoopRepo) return;
-    if (typeof d.aiError === 'string' && d.aiError) {
-      var rn = (registry[window.__uniLoopRepo] && registry[window.__uniLoopRepo].name) || 'REPO';
-      flash(rn, 'AI error: ' + d.aiError.slice(0, 80), 'err', 4500);
-      loopState.repoId = '';
-      window.__uniLoopRepo = '';
-      return;
+  var uniAutoTimer = 0;
+  function clearUniAutoTimer() {
+    if (uniAutoTimer) {
+      clearTimeout(uniAutoTimer);
+      uniAutoTimer = 0;
     }
-    if (typeof d.aiReply !== 'string' || d.aiFinal !== true || loopState.busy) return;
-    var repoId = window.__uniLoopRepo;
-    var rec = registry[repoId];
+  }
+
+  function extractUniPatchSrc(d) {
+    var codes = Array.isArray(d.aiCode) ? d.aiCode.filter(function (c) {
+      var s = String(c || '');
+      return s.indexOf(TOK_SPLIT) >= 0 || /<<<<<<<\s*SEARCH/i.test(s) || /^[ \t]*={2,}\s*FILE:/im.test(s);
+    }) : [];
+    var reply = String(d.aiReply || '');
+    return codes.length ? codes.join('\n' + TOK_BLOCK + '\n') : reply;
+  }
+
+  function processUniReply(d, fromDebounce) {
+    if (!d || typeof d !== 'object' || loopState.busy) return;
+    if (window.__apkLoopRepo || window.__botNutsActive === true) return;
+
+    var activeRepoId = window.__uniLoopRepo || '';
+    var fallbackRec = null;
+    if (!activeRepoId) {
+      var cand = resolveTarget(selectedId);
+      if (cand && cand.kind !== 'extos' && cand.kind !== 'apk') fallbackRec = cand;
+    }
+    var repoId = activeRepoId || (fallbackRec ? fallbackRec.id : '');
+    var rec = repoId ? registry[repoId] : null;
     if (!rec) return;
 
-    var codes = Array.isArray(d.aiCode) ? d.aiCode.filter(function (c) { return String(c).indexOf(TOK_SPLIT) >= 0; }) : [];
-    var reply = String(d.aiReply || '');
-    var patchSrc = codes.length ? codes.join('\n' + TOK_BLOCK + '\n') : reply;
-    var sig = patchSrc.length + ':' + patchSrc.slice(0, 60) + ':' + patchSrc.slice(-60);
-    if (sig === loopState.lastReplySig) return;
-    loopState.lastReplySig = sig;
-
-    if (patchSrc.indexOf(TOK_SPLIT) >= 0 && parsePatch(patchSrc).length) {
+    var patchSrc = extractUniPatchSrc(d);
+    var parsed = parsePatch(patchSrc);
+    if (parsed.length) {
+      var sig = patchSrc.length + ':' + patchSrc.slice(0, 60) + ':' + patchSrc.slice(-60);
+      if (sig === loopState.lastReplySig) return;
+      loopState.lastReplySig = sig;
+      loopState.repoId = repoId;
+      window.__uniLoopRepo = repoId;
+      if (!activeRepoId) {
+        loopState.tries = 0;
+        flash(rec.name, 'Auto-injecting ' + parsed.length + ' patch block(s)...', 'info', 2400);
+      }
       applyAndPush(repoId, patchSrc);
       return;
     }
 
+    if (!activeRepoId || fromDebounce || d.aiFinal !== true) return;
+
+    var reply = String(d.aiReply || '') + (Array.isArray(d.aiCode) && d.aiCode.length ? ('\n' + d.aiCode.join('\n')) : '');
     var ws = repoFiles[repoId] || {};
     var allPaths = Object.keys(ws).filter(function (p) { return !PROTECTED_RE.test(p); });
     var extra = [];
@@ -1354,13 +1460,61 @@
       if (fp && reply.indexOf(fp) >= 0 && extra.indexOf(fp) < 0) extra.push(fp);
     });
     if (extra.length && loopState.tagRounds < 3) {
+      var dSig = 'delta:' + extra.join(',');
+      if (dSig === loopState.lastReplySig) return;
+      loopState.lastReplySig = dSig;
       loopState.tagRounds++;
       flash(rec.name, 'Sending ' + extra.length + ' requested file(s) -> Gemini', 'info', 2200);
       sendToAiPane(buildPrompt(repoId, loopState.instruction, extra));
+    } else if (/@part\d+\b/i.test(reply) && loopState.tagRounds < 3) {
+      loopState.tagRounds++;
+      flash(rec.name, 'Redirecting @partN -> exact @filepath tags...', 'warn', 2400);
+      sendToAiPane('There are no @partN chunks. Reply ONLY with exact @filepath paths from ' + rec.id + ', or output the complete ==== FILE: / ===SPLIT=== patch now.');
     } else {
       loopState.repoId = '';
       window.__uniLoopRepo = '';
       flash(rec.name, 'No patch block found in AI reply', 'err', 3500);
+    }
+  }
+
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (window.__apkLoopRepo || window.__botNutsActive === true) return;
+
+    var activeRepoId = window.__uniLoopRepo || '';
+    if (activeRepoId && typeof d.aiError === 'string' && d.aiError) {
+      clearUniAutoTimer();
+      var rn = (registry[activeRepoId] && registry[activeRepoId].name) || 'REPO';
+      flash(rn, 'AI error: ' + d.aiError.slice(0, 80), 'err', 4500);
+      loopState.repoId = '';
+      window.__uniLoopRepo = '';
+      return;
+    }
+
+    if (d.aiStreaming === true) {
+      clearUniAutoTimer();
+      return;
+    }
+
+    if (typeof d.aiReply !== 'string' || loopState.busy) return;
+
+    if (d.aiFinal === true) {
+      clearUniAutoTimer();
+      processUniReply(d, false);
+      return;
+    }
+
+    var cand = activeRepoId ? registry[activeRepoId] : resolveTarget(selectedId);
+    if (!cand || cand.kind === 'extos' || cand.kind === 'apk') return;
+    var patchSrc = extractUniPatchSrc(d);
+    if (parsePatch(patchSrc).length) {
+      clearUniAutoTimer();
+      var delay = d.aiReply.indexOf('===END_PATCH===') >= 0 ? 250 : 900;
+      uniAutoTimer = setTimeout(function () {
+        uniAutoTimer = 0;
+        processUniReply(d, true);
+      }, delay);
     }
   });
 

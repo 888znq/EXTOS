@@ -630,23 +630,44 @@
   }
 
   function parsePatch(text) {
-    var clean = stripPatchFences(text);
-    var rawBlocks = clean.split(/={3,}\s*BLOCK[^=\n]*={3,}/i);
+    var clean = stripPatchFences(text).replace(/^[ \t]*===END_PATCH===[ \t]*$/gm, '');
+    var rawBlocks = clean.split(/^[ \t]*={3,}\s*BLOCK[^=\n]*={3,}[ \t]*$/im);
+    var units = [];
+    for (var u = 0; u < rawBlocks.length; u++) {
+      var parts = rawBlocks[u].split(/(?=(?:^|\n)[ \t]*={2,}\s*FILE:\s*.+?\s*={2,}[ \t]*(?:\n|$))/im);
+      for (var p = 0; p < parts.length; p++) {
+        if (parts[p] && parts[p].trim()) units.push(parts[p].trim());
+      }
+    }
     var fileRe = /^[ \t]*={2,}\s*FILE:\s*(.+?)\s*={2,}[ \t]*\n?/im;
     var splitRe = /^[ \t]*={3,}\s*SPLIT\s*={3,}[ \t]*\n?/im;
+    var srRe = /^[ \t]*<{5,}\s*SEARCH[^\n]*\n([\s\S]*?)\n[ \t]*={5,}[ \t]*\n([\s\S]*?)\n[ \t]*>{5,}\s*REPLACE[^\n]*(?:\n|$)/gm;
     var out = [];
-    for (var i = 0; i < rawBlocks.length; i++) {
-      var b = rawBlocks[i].trim();
-      if (!b) continue;
+    for (var i = 0; i < units.length; i++) {
+      var b = units[i];
       var fm = fileRe.exec(b);
       if (!fm) continue;
-      var fp = fm[1].trim().replace(/\\/g, '/').replace(/^\.?\//, '');
+      var fp = fm[1].trim().replace(/^[`'"@\s]+/, '').replace(/[`'"\s]+$/, '').replace(/\\/g, '/').replace(/^\.?\//, '');
+      if (!fp) continue;
       var rest = b.slice(fm.index + fm[0].length);
       var sm = splitRe.exec(rest);
-      if (!sm) continue;
-      var oldStr = rest.slice(0, sm.index).replace(/^\n+|\n+$/g, '');
-      var newStr = rest.slice(sm.index + sm[0].length).replace(/^\n+|\n+$/g, '');
-      out.push({ path: fp, oldStr: oldStr, newStr: newStr });
+      if (sm) {
+        out.push({
+          path: fp,
+          oldStr: rest.slice(0, sm.index).replace(/^\n+|\n+$/g, ''),
+          newStr: rest.slice(sm.index + sm[0].length).replace(/^\n+|\n+$/g, '')
+        });
+        continue;
+      }
+      srRe.lastIndex = 0;
+      var m;
+      while ((m = srRe.exec(rest)) !== null) {
+        out.push({
+          path: fp,
+          oldStr: m[1].replace(/^\n+|\n+$/g, ''),
+          newStr: m[2].replace(/^\n+|\n+$/g, '')
+        });
+      }
     }
     return out;
   }
@@ -654,12 +675,19 @@
   function validateSyntax(path, code) {
     if (/\.json$/i.test(path)) {
       JSON.parse(code);
-    } else if (/\.js$/i.test(path)) {
+    } else if (/\.(js|mjs|cjs)$/i.test(path)) {
+      var isEsm = /\.mjs$/i.test(path) || /(?:^|\n)[ \t]*(?:import\s+(?:[\w*{}\s,]+\s+from\s+)?['"]|export\s+(?:default|const|let|var|function|async|class|\{|\*))/m.test(String(code || ''));
+      if (isEsm) {
+        if (typeof devBracketScan === 'function') {
+          var mb = devBracketScan(code);
+          if (mb) throw new Error('Syntax error in ' + path + ': ' + mb);
+        }
+        return;
+      }
       try {
         new Function(code);
       } catch (e) {
         if (e instanceof SyntaxError) throw e;
-        // Chrome MV3 CSP blocks new Function(); fall back to bracket scanner
         if (typeof devBracketScan === 'function') {
           var sb = devBracketScan(code);
           if (sb) throw new Error('Syntax error in ' + path + ': ' + sb);
@@ -669,18 +697,41 @@
   }
 
   function replaceUnique(cur, oldStr, newStr, fp) {
-    var pos = cur.indexOf(oldStr);
+    var hay = String(cur || '').replace(/\r\n/g, '\n');
+    var needle = String(oldStr || '').replace(/\r\n/g, '\n');
+    var repl = String(newStr || '').replace(/\r\n/g, '\n');
+    var pos = hay.indexOf(needle);
     if (pos >= 0) {
-      if (cur.indexOf(oldStr, pos + 1) >= 0) throw new Error('Ambiguous match in ' + fp);
-      return cur.slice(0, pos) + newStr + cur.slice(pos + oldStr.length);
+      if (hay.indexOf(needle, pos + 1) >= 0) throw new Error('Ambiguous match in ' + fp);
+      return hay.slice(0, pos) + repl + hay.slice(pos + needle.length);
     }
-    // Whitespace-tolerant unique fallback (same safety rule as EXT OS patcher)
-    if (oldStr.length <= 4000) {
-      var esc = oldStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-      var matches = Array.from(cur.matchAll(new RegExp(esc, 'g')));
+    var hLines = hay.split('\n');
+    var nLines = needle.split('\n');
+    var nTrim = nLines.map(function (l) { return l.trim(); });
+    if (nTrim.length > 0 && nTrim.some(function (l) { return l.length > 0; })) {
+      var hits = [];
+      for (var i = 0; i <= hLines.length - nTrim.length; i++) {
+        var ok = true;
+        for (var j = 0; j < nTrim.length; j++) {
+          if (hLines[i + j].trim() !== nTrim[j]) { ok = false; break; }
+        }
+        if (ok) {
+          hits.push(i);
+          if (hits.length > 1) break;
+        }
+      }
+      if (hits.length === 1) {
+        var idx = hits[0];
+        return hLines.slice(0, idx).concat(repl.split('\n'), hLines.slice(idx + nTrim.length)).join('\n');
+      }
+      if (hits.length > 1) throw new Error('Ambiguous match in ' + fp);
+    }
+    if (needle.length <= 4000) {
+      var esc = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+      var matches = Array.from(hay.matchAll(new RegExp(esc, 'g')));
       if (matches.length === 1) {
         var m = matches[0];
-        return cur.slice(0, m.index) + newStr + cur.slice(m.index + m[0].length);
+        return hay.slice(0, m.index) + repl + hay.slice(m.index + m[0].length);
       }
       if (matches.length > 1) throw new Error('Ambiguous match in ' + fp);
     }
@@ -855,11 +906,11 @@
         setStatus('⚠ ' + d.aiError.slice(0, 65), 'err');
         return;
       }
-      if (window.__apkLoopRepo || (!active && loopStage !== 'direct') || !d.aiReply || d.aiFinal !== true) return;
+      if (window.__apkLoopRepo || window.__uniLoopRepo || (!active && loopStage !== 'direct') || !d.aiReply || d.aiFinal !== true) return;
       if (e.source) aiWin = e.source;
 
       if (loopStage === 'direct') {
-        var codes = Array.isArray(d.aiCode) ? d.aiCode.filter(function (c) { return String(c).indexOf(TOK_SPLIT) >= 0; }) : [];
+        var codes = Array.isArray(d.aiCode) ? d.aiCode.filter(function (c) { var s = String(c || ''); return s.indexOf(TOK_SPLIT) >= 0 || /<<<<<<<\\s*SEARCH/i.test(s); }) : [];
         var reply = String(d.aiReply || '');
         var patchSrc = codes.length ? codes.join('\n' + TOK_BLOCK + '\n') : reply;
         var sig = patchSrc.length + ':' + patchSrc.slice(0, 60) + ':' + patchSrc.slice(-60);
@@ -867,7 +918,7 @@
         lastReplySig = sig;
 
         if (typeof window.__extFlashEvent === 'function') window.__extFlashEvent('DRVBOT', 'AI reply received - parsing patch...', 'info');
-        if (patchSrc.indexOf(TOK_SPLIT) >= 0 && parsePatch(patchSrc).length) {
+        if (parsePatch(patchSrc).length) {
           applyAndPush(patchSrc);
         } else {
           var allPaths = botEditablePaths();
