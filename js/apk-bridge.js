@@ -338,25 +338,30 @@
     return state.versionsByRepo[target] || [];
   }
 
-  async function refreshAllGates(announce) {
-    if (state.checkingGates) return;
+  var gatesPromise = null;
+  function refreshAllGates(announce) {
+    if (gatesPromise) return gatesPromise;
     state.checkingGates = true;
     render();
-    try {
-      await refreshHealth();
-      if (state.healthOk) {
-        await Promise.all([
-          refreshAdb(announce),
-          refreshGitStatus(state.activeRepo),
-          refreshVersions(state.activeRepo, false)
-        ]);
-      } else if (announce) {
-        flash('AGENT', 'Local APK Agent (127.0.0.1:4888) is offline', 'err', 3500);
+    gatesPromise = (async function () {
+      try {
+        await refreshHealth();
+        if (state.healthOk) {
+          await Promise.all([
+            refreshAdb(announce),
+            refreshGitStatus(state.activeRepo),
+            refreshVersions(state.activeRepo, false)
+          ]);
+        } else if (announce) {
+          flash('AGENT', 'Local APK Agent (127.0.0.1:4888) is offline', 'err', 3500);
+        }
+      } finally {
+        state.checkingGates = false;
+        gatesPromise = null;
+        render();
       }
-    } finally {
-      state.checkingGates = false;
-      render();
-    }
+    })();
+    return gatesPromise;
   }
 
   async function runBaselineSync(repoName, opts) {
