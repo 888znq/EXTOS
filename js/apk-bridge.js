@@ -1019,6 +1019,7 @@
         '<button type="button" id="apk-btn-rollback" class="apk-btn sm" title="Restore selected micro-version tag with GitHub parity">ROLLBACK</button>' +
         '<label class="apk-chk" title="Also run Gradle assembleDebug + ADB install + launch after rollback"><input type="checkbox" id="apk-rb-build">REBUILD</label>' +
         '<button type="button" id="apk-btn-baseline" class="apk-btn sm" title="Sync + Gradle assembleDebug + ADB install + safeGrant + launch">BASELINE BUILD</button>' +
+        '<button type="button" id="apk-btn-setup-pc" class="apk-btn sm" title="Copy 1-paste Windows PowerShell installer (portable Node/JDK17/SDK/ADB + Desktop shortcut + auto-launch)">SETUP PC</button>' +
         '<span id="apk-job-label">IDLE</span>' +
       '</div>' +
       '<div id="apk-cmd-bar">' +
@@ -1049,6 +1050,7 @@
     ui.rbBtn = document.getElementById('apk-btn-rollback');
     ui.rbBuildChk = document.getElementById('apk-rb-build');
     ui.baselineBtn = document.getElementById('apk-btn-baseline');
+    ui.setupPcBtn = document.getElementById('apk-btn-setup-pc');
     ui.jobLabel = document.getElementById('apk-job-label');
     ui.targetBadge = document.getElementById('apk-target-badge');
     ui.standbyPill = document.getElementById('apk-standby-pill');
@@ -1238,6 +1240,51 @@
       }
       runBaselineSync(state.activeRepo, { build: true, variant: 'debug', install: true });
     });
+
+    if (ui.setupPcBtn) {
+      ui.setupPcBtn.addEventListener('click', async function () {
+        var escPs = function (s) { return String(s || '').replace(/'/g, "''"); };
+        var ghTok = '';
+        var gemKey = '';
+        try {
+          ghTok = localStorage.getItem('split-view:gh-token') || localStorage.getItem('split-view:bot-gh-token') || '';
+          gemKey = localStorage.getItem('split-view:gemini-live-key') || localStorage.getItem('extos_gemini_key') || localStorage.getItem('gemini_api_key') || '';
+        } catch (e) {}
+        var parts = ['[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12'];
+        if (ghTok) parts.push("$env:APK_AGENT_GH_TOKEN='" + escPs(ghTok) + "'");
+        if (gemKey) parts.push("$env:APK_AGENT_GEMINI_KEY='" + escPs(gemKey) + "'");
+        parts.push("irm 'https://raw.githubusercontent.com/888znq/EXTOS/main/apk-agent/bootstrap.ps1' | iex");
+        var cmd = '& { ' + parts.join('; ') + ' }';
+
+        var copied = false;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(cmd);
+            copied = true;
+          }
+        } catch (e) {}
+        if (!copied) {
+          try {
+            var ta = document.createElement('textarea');
+            ta.value = cmd;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            copied = document.execCommand('copy');
+            document.body.removeChild(ta);
+          } catch (e) {}
+        }
+        if (copied) {
+          var prev = ui.setupPcBtn.textContent;
+          ui.setupPcBtn.textContent = 'COPIED';
+          setTimeout(function () { if (ui.setupPcBtn) ui.setupPcBtn.textContent = prev; }, 2200);
+          flash('SETUP PC', 'Copied 1-paste PowerShell installer (paste in Windows PowerShell on any PC)', 'ok', 3600);
+        } else {
+          window.prompt('Copy this PowerShell command for your new PC:', cmd);
+        }
+      });
+    }
 
 
     // React to repo dropdown switches & registry updates
