@@ -11,6 +11,7 @@ try { require("./config"); } catch (e) { if (e.code !== "MODULE_NOT_FOUND") thro
 try { require("./devpatch").attach(http); } catch (e) { console.error("[EXTOS-DEVPATCH] skipped:", e.message); }
 
 const { createWsBridge } = require("./src/ws-bridge");
+const { createHotCacheWebhook } = require("./src/hotcache-webhook");
 let contextGraphMod = null;
 try { contextGraphMod = require("./context-graph"); } catch (e) { contextGraphMod = null; }
 
@@ -119,6 +120,7 @@ function serveFile(req, res, relPath) {
 }
 
 let bridge = null;
+const handleHotCacheWebhook = createHotCacheWebhook({ bridge: () => bridge });
 
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, `http://${req.headers.host || "localhost"}`);
@@ -169,6 +171,11 @@ const server = http.createServer(async (req, res) => {
     } catch (e) {
       return sendJson(res, 400, { ok: false, error: String((e && e.message) || e) });
     }
+  }
+
+  if (req.method === "POST" && pathname === "/webhook/github") {
+    handleHotCacheWebhook(req, res);
+    return;
   }
 
   if (req.method !== "GET") {

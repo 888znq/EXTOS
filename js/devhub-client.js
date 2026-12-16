@@ -777,6 +777,19 @@
   async function dispatchBatchDirectGitHub(repo, files, onCommit) {
     var meta = resolveRepoMeta(repo);
     var branch = meta.branch || 'main';
+    /* BARE_METAL_HOTCACHE_V1 */
+    if (window.HotCache && typeof window.HotCache.commitBatchGraphQL === 'function' && getGhToken()) {
+      var fastRes = await window.HotCache.commitBatchGraphQL({
+        meta: meta,
+        branch: branch,
+        files: files,
+        token: getGhToken(),
+        applyPatchBodyToText: applyPatchBodyToText,
+        nearLines: nearLines,
+        onCommit: onCommit
+      });
+      if (fastRes && !fastRes.fallbackToRest) return fastRes;
+    }
     var ref = await ghApi('/repos/' + meta.id + '/git/ref/heads/' + encodeURIComponent(branch), 'GET');
     if (!ref.ok || !ref.data || !ref.data.object) {
       return { ok: false, httpStatus: ref.status, error_code: ref.error_code, error: ref.error || 'Failed to read branch HEAD', results: [] };

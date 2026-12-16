@@ -16,6 +16,7 @@ const {
   recentEvents
 } = require("./constants");
 const { MONITOR_PAGE } = require("./monitor-page");
+const { createHotCacheWebhook } = require("./hotcache-webhook");
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -53,6 +54,7 @@ function createRequestHandler({ store, marketHours, backfill, liveFeed, settings
   const ADMIN_KEY = String(process.env.ADMIN_KEY || "");
   const PUBLIC_ROOT = path.resolve(publicDir);
   const assetCache = new Map();
+  const handleHotCacheWebhook = createHotCacheWebhook({ bridge });
   let authFails = [];
   let stateCache = null;
 
@@ -272,6 +274,11 @@ function createRequestHandler({ store, marketHours, backfill, liveFeed, settings
       } catch (e) {
         sendJson(res, 400, { ok: false, error: e && e.message ? e.message : "Bad request" });
       }
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/webhook/github") {
+      handleHotCacheWebhook(req, res);
       return;
     }
 

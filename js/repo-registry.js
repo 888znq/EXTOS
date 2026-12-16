@@ -978,9 +978,10 @@
       'The relevant files are attached in full below. Output ONLY ONE fenced code block containing exact Find-and-Replace blocks:\n' +
       TOK_FILE_OPEN + '<path>' + TOK_FILE_CLOSE + '\n<OLD exact context>\n' + TOK_SPLIT + '\n<NEW replacement>\n' +
       'Separate multiple blocks with ' + TOK_BLOCK + ' on its own line. For a new file, leave OLD empty. To delete a file, leave OLD empty and put ' + TOK_DELETE + ' after ' + TOK_SPLIT + '.\n\n' +
-      'REQUEST: ' + cleanInstr + '\n\n' +
+      /* BARE_METAL_PREFIX_CACHE_V1: Static sorted files FIRST for Gemini implicit KV prefix caching, dynamic REQUEST last */
       irText +
       blocks.join('\n\n') + restNote +
+      '\n\nREQUEST: ' + cleanInstr +
       '\n\nIMPORTANT: Immediately after the closing triple-backtick fence of your patch, output only the single line ===END_PATCH=== so the patch applies immediately.'
     );
   }
@@ -1373,30 +1374,38 @@
       }
 
       flash(rec.name, 'Pushing ' + changedPaths.length + ' file(s) to GitHub...', 'warn', 8000);
-      var ref = await ghFetch('/repos/' + rec.id + '/git/ref/heads/' + encodeURIComponent(rec.branch));
-      var headSha = ref.object.sha;
-      var headCommit = await ghFetch('/repos/' + rec.id + '/git/commits/' + headSha);
-      var entries = changedPaths.map(function (fp) {
-        if (staged[fp] === null) return { path: fp, mode: '100644', type: 'blob', sha: null };
-        return { path: fp, mode: '100644', type: 'blob', content: staged[fp].replace(/\r\n/g, '\n') };
-      });
-      var newTree = await ghFetch('/repos/' + rec.id + '/git/trees', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ base_tree: headCommit.tree.sha, tree: entries })
-      });
       var msg = 'EXTOS Universal Patch (' + rec.name + '): ' + changedPaths.slice(0, 5).join(', ') +
         (changedPaths.length > 5 ? ' +' + (changedPaths.length - 5) + ' more' : '');
-      var commit = await ghFetch('/repos/' + rec.id + '/git/commits', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: msg, tree: newTree.sha, parents: [headSha] })
-      });
-      await ghFetch('/repos/' + rec.id + '/git/refs/heads/' + encodeURIComponent(rec.branch), {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sha: commit.sha })
-      });
+      var newTree = null;
+      var commit = null;
+      /* BARE_METAL_GQL_PUSH_V1 */
+      if (window.HotCache && typeof window.HotCache.commitStagedGraphQL === 'function' && getGhToken()) {
+        commit = await window.HotCache.commitStagedGraphQL(rec, changedPaths, staged, msg, getGhToken());
+      }
+      if (!commit) {
+        var ref = await ghFetch('/repos/' + rec.id + '/git/ref/heads/' + encodeURIComponent(rec.branch));
+        var headSha = ref.object.sha;
+        var headCommit = await ghFetch('/repos/' + rec.id + '/git/commits/' + headSha);
+        var entries = changedPaths.map(function (fp) {
+          if (staged[fp] === null) return { path: fp, mode: '100644', type: 'blob', sha: null };
+          return { path: fp, mode: '100644', type: 'blob', content: staged[fp].replace(/\r\n/g, '\n') };
+        });
+        newTree = await ghFetch('/repos/' + rec.id + '/git/trees', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ base_tree: headCommit.tree.sha, tree: entries })
+        });
+        commit = await ghFetch('/repos/' + rec.id + '/git/commits', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: msg, tree: newTree.sha, parents: [headSha] })
+        });
+        await ghFetch('/repos/' + rec.id + '/git/refs/heads/' + encodeURIComponent(rec.branch), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sha: commit.sha })
+        });
+      }
 
       var treeShas = {};
       if (newTree && Array.isArray(newTree.tree)) {
@@ -2545,6 +2554,34 @@
     runLoop: runLoop,
     buildPrompt: buildPrompt,
     applyAndPush: applyAndPush,
-    refreshUi: refreshAllTargetSelects
+    refreshUi: refreshAllTargetSelects,
+    getCachedFiles: function (repoId) {
+      var rec = resolveTarget(repoId);
+      return (rec && repoFiles[rec.id]) ? repoFiles[rec.id] : null;
+    },
+    ensureRepoLoaded: ensureRepoLoaded,
+    applyHotDelta: function (repoId, upserts, deletes) {
+      var rec = resolveTarget(repoId);
+      if (!rec) return;
+      if (!repoFiles[rec.id]) repoFiles[rec.id] = {};
+      if (!repoShas[rec.id]) repoShas[rec.id] = {};
+      if (upserts && typeof upserts === 'object') {
+        Object.keys(upserts).forEach(function (fp) {
+          var v = upserts[fp];
+          var txt = (typeof v === 'string') ? v : (v && typeof v.content === 'string' ? v.content : '');
+          var sha = (v && typeof v.sha === 'string') ? v.sha : '';
+          repoFiles[rec.id][fp] = txt.replace(/\r\n/g, '\n');
+          if (sha) repoShas[rec.id][fp] = sha;
+          dbPutFile(rec.id, fp, repoShas[rec.id][fp] || '', repoFiles[rec.id][fp]);
+        });
+      }
+      if (Array.isArray(deletes)) {
+        deletes.forEach(function (fp) {
+          delete repoFiles[rec.id][fp];
+          delete repoShas[rec.id][fp];
+          dbDelFile(rec.id, fp);
+        });
+      }
+    }
   };
 })();

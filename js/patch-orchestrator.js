@@ -309,7 +309,13 @@
     var rec = find();
     if (!rec) { await U.syncRegistry(true); rec = find(); }
     if (!rec) throw new Error(repoName + ' is not in the repo registry');
-    var paths = [];
+    /* BARE_METAL_L1_PULL_V1: Read from L1 RAM / IndexedDB in 0-5ms; hit network only on cold miss */
+    var cached = (typeof U.getCachedFiles === 'function') ? U.getCachedFiles(rec.id) : null;
+    if ((!cached || !Object.keys(cached).length) && typeof U.ensureRepoLoaded === 'function') {
+      cached = await U.ensureRepoLoaded(rec.id);
+    }
+    var paths = cached ? Object.keys(cached).sort() : [];
+    if (paths.length) return { rec: rec, paths: paths };
     /* syncRepo returns early (maybe empty) while another sync of this repo is running */
     for (var t = 0; t < 10 && !paths.length; t++) {
       if (t) await new Promise(function (r) { setTimeout(r, 2000); });
