@@ -135,6 +135,10 @@
   var lastPrompt = '';
   var lastProcessedSig = '';
   var busy = false;
+  var lastErrSig = '';
+  var waitTimer = 0;
+  var endTimer = 0;
+  var runId = 0;
   var logs = [];
   var appliedCommits = [];
   var listeners = [];
@@ -178,6 +182,10 @@
 
   function setState(next, msg, pct) {
     state = next;
+    clearTimeout(waitTimer);
+    if (next === 'PRIMING' || next === 'WEB_THINKING' || next === 'RETRYING') {
+      waitTimer = setTimeout(function () { halt('AI_TIMEOUT: no reply in 3 min'); }, 180000);
+    }
     if (msg !== undefined) statusText = String(msg);
     if (typeof pct === 'number') progressPct = pct;
     window.__hubLoopActive = (next === 'PRIMING' || next === 'WEB_THINKING' || next === 'PATCHING' || next === 'RETRYING');
@@ -359,6 +367,8 @@
     lastPrompt = txt;
     lastProcessedSig = '';
     retryCount = 0;
+    lastErrSig = '';
+    runId++;
     showReask = false;
     setState('WEB_THINKING', 'Payload -> ' + activeRepo, 35);
     addLog('INFO', 'Manual PAYLOAD -> ' + activeRepo, { chars: txt.length });
@@ -376,13 +386,37 @@
     return true;
   }
 
-  function sendRepairPrompt(errorCode, filePath, blockIndex, rawError) {
+  function halt(reason) {
+    inputMode = 'write';
+    clearTimeout(endTimer);
+    addLog('ERR', 'HALTED ' + activeRepo + ': ' + reason);
+    setState('HALTED_NEEDS_USER', 'HALTED: ' + String(reason).slice(0, 60), 100);
+  }
+
+  async function watchDeploy(repo, sha) {
+    var id = ++runId;
+    setState('BUILDING', 'BUILD ' + String(sha).slice(0, 7), 85);
+    var r = await window.DevHubClient.confirmDeploy(repo, sha);
+    if (id !== runId) return;
+    if (r.status === 'LIVE') {
+      addLog('OK', 'LIVE ' + repo + ' @ ' + String(sha).slice(0, 7) + ' (FIXED)');
+      setState('VERIFIED', 'LIVE', 100);
+      schedulePreviewRefresh(repo);
+    } else if (r.status === 'FAILED') {
+      addLog('ERR', 'BUILD FAILED: ' + r.detail);
+      sendRepairPrompt('BUILD_FAILED', '', 0, r.detail, '', true);
+    } else {
+      halt('DEPLOY_UNCONFIRMED: ' + r.detail);
+    }
+  }
+
+  function sendRepairPrompt(errorCode, filePath, blockIndex, rawError, actual, committed) {
+    var errSig = errorCode + '|' + filePath + '|' + blockIndex;
+    if (errSig === lastErrSig) return halt('SAME_ERROR_TWICE ' + errorCode + ' ' + (filePath || '') + (committed ? ' - press ROLLBACK' : ' - nothing committed'));
+    lastErrSig = errSig;
     retryCount++;
     if (retryCount > MAX_RETRIES) {
-      inputMode = 'write';
-      addLog('ERR', 'MAX_RETRIES_EXCEEDED: ' + errorCode + ' - ' + rawError);
-      setState('HALTED_NEEDS_USER', 'Max retries exceeded', 100);
-      return;
+      return halt('MAX_RETRIES ' + errorCode + ' - ' + rawError);
     }
     setState('RETRYING', 'Retry ' + retryCount + '/' + MAX_RETRIES, 55);
     var prompt =
@@ -391,11 +425,13 @@
       'Error Code: ' + errorCode + '\n' +
       (filePath ? ('File Path: ' + filePath + '\n') : '') +
       (blockIndex ? ('Block Index: ' + blockIndex + '\n') : '') +
-      'Detail: ' + rawError + '\n\n' +
+      'Detail: ' + rawError + '\n' +
+      (actual ? ('Actual current lines:\n' + actual + '\n') : '') +
+      (committed ? 'The last patch IS committed: patch the current code only.\n\n' : 'Nothing was committed.\n\n') +
       'Fix and resend the COMPLETE delta patch in ONE fenced code block using ==== FILE: <path> ====, non-empty OLD anchor, ===SPLIT===, NEW, ===BLOCK===, and ===END_PATCH=== after the closing fence.';
     addLog('WARN', 'Auto-repair ' + retryCount + '/' + MAX_RETRIES + ' (' + errorCode + ')');
     lastProcessedSig = '';
-    postToGemini({ sendToAI: prompt, nuts: false, hubWatch: true });
+    if (!postToGemini({ sendToAI: prompt, nuts: false, hubWatch: true })) halt('AI pane unreachable');
   }
 
   function schedulePreviewRefresh(repoName) {
@@ -423,82 +459,63 @@
     try {
       setState('PATCHING', 'Validating patch', 65);
       var parsed = parseStrictPatch(text);
-
       if (!parsed.ok) {
-        if (parsed.errorCode === 'PARSE_NO_PATCH_FOUND') {
-          showReask = true;
-          inputMode = 'write';
-          addLog('WARN', 'PARSE_NO_PATCH_FOUND: open LOGS -> RE-ASK or type follow-up');
-          setState('IDLE', '', 0);
-          return;
-        }
-        if (parsed.errorCode === 'MALFORMED_PATCH_BLOCK') {
-          sendRepairPrompt('MALFORMED_PATCH_BLOCK', parsed.failingPath, parsed.failingBlockIndex, parsed.error);
-          return;
-        }
-      }
-
-      addLog('INFO', 'Parsed ' + parsed.files.length + ' file(s), ' + parsed.totalBlocks + ' block(s)');
-
-      for (var i = 0; i < parsed.files.length; i++) {
-        var f = parsed.files[i];
-        var pct = 70 + Math.round(((i + 1) / parsed.files.length) * 25);
-        setState('PATCHING', 'Patching ' + f.path, pct);
-
-        var res = await window.DevHubClient.dispatchPatch(activeRepo, f.path, f.patchBody);
-        var ex = (res && res.execution) ? res.execution : { status: 'FAILED', error: 'Empty DEV_HUB response', error_code: 'AUTH_OR_NETWORK_ERROR' };
-
-        if (ex.status === 'APPLIED') {
-          var vd = ex.verified_diff || {};
-          var commitRec = {
-            cmd_id: res.cmd_id || '',
-            repo: vd.repo || ('888znq/' + activeRepo),
-            shortRepo: activeRepo,
-            path: vd.path || f.path,
-            prev_blob_sha: vd.prev_blob_sha || '',
-            new_blob_sha: vd.new_blob_sha || '',
-            commit_sha: vd.commit_sha || '',
-            delta_chars: typeof vd.delta_chars === 'number' ? vd.delta_chars : 0,
-            ts: istNow()
-          };
-          if (commitRec.prev_blob_sha) {
-            appliedCommits.push(commitRec);
-            saveRollbackStack();
-          }
-          addLog('OK', 'APPLIED ' + commitRec.path + ' @ ' + (commitRec.commit_sha || '').slice(0, 7) + ' (delta ' + commitRec.delta_chars + ')', { cmd_id: commitRec.cmd_id });
-          continue;
-        }
-
-        var errCode = String(ex.error_code || 'OLD_SNIPPET_NOT_FOUND').toUpperCase();
-        var errText = String(ex.error || 'Unknown patch error');
-        addLog('ERR', errCode + ' on ' + f.path + ': ' + errText, { cmd_id: res.cmd_id || '', httpStatus: res.httpStatus || 0 });
-
-        if (errCode === 'AUTH_OR_NETWORK_ERROR' || res.httpStatus === 401 || res.httpStatus === 403) {
-          inputMode = 'write';
-          setState('HALTED_NEEDS_USER', errText, 100);
-          return;
-        }
-
-        if (errCode === 'GITHUB_409_CONFLICT') {
-          addLog('WARN', '409 conflict -> syncing ' + activeRepo);
-          await window.DevHubClient.syncRepo(activeRepo);
-          sendRepairPrompt('GITHUB_409_CONFLICT', f.path, 1, errText + ' (Synced HEAD)');
-          return;
-        }
-
-        var blkMatch = /Block\s+(\d+)/i.exec(errText);
-        var failIdx = blkMatch ? parseInt(blkMatch[1], 10) : 1;
-        sendRepairPrompt(errCode, f.path, failIdx, errText);
+        sendRepairPrompt(parsed.errorCode === 'PARSE_NO_PATCH_FOUND' ? 'NO_PATCH' : parsed.errorCode, parsed.failingPath, parsed.failingBlockIndex, parsed.error);
         return;
       }
+      addLog('INFO', 'CHECK ' + parsed.files.length + ' file(s), ' + parsed.totalBlocks + ' block(s)');
+      var hub = window.DevHubClient, repo = activeRepo;
+      var batch = await hub.dispatchBatch(repo, parsed.files);
+      if (batch && !batch.ok && batch.error_code === 'GITHUB_409_CONFLICT') {
+        addLog('WARN', '409 -> re-read and retry');
+        batch = await hub.dispatchBatch(repo, parsed.files);
+      }
+      var results = [];
+      if (batch) {
+        if (!batch.ok) {
+          var first = batch.errors && batch.errors[0];
+          if (first) return sendRepairPrompt(first.error_code, first.path, first.blockIndex, batch.error, first.actual);
+          return halt((batch.error_code || 'GITHUB_ERROR') + ': ' + batch.error);
+        }
+        results = batch.results;
+      } else {
+        var pre = await hub.preflightValidate(repo, parsed.files);
+        if (!pre.ok) {
+          var bad = pre.errors[0];
+          return sendRepairPrompt(bad.error_code, bad.path, bad.blockIndex, bad.error, bad.actual);
+        }
+        if (pre.validatedCount < parsed.files.length) return halt('PREFLIGHT_UNREADABLE: cannot read live files, nothing committed');
+        for (var i = 0; i < parsed.files.length; i++) {
+          var f = parsed.files[i];
+          setState('PATCHING', 'COMMIT ' + f.path, 75);
+          var res = await hub.dispatchPatch(repo, f.path, f.patchBody);
+          var ex = (res && res.execution) || { status: 'FAILED', error: 'Empty DEV_HUB response', error_code: 'AUTH_OR_NETWORK_ERROR' };
+          if (ex.status !== 'APPLIED') {
+            var undone = 0;
+            for (var u = results.length - 1; u >= 0; u--) {
+              var d0 = results[u].execution.verified_diff || {};
+              var rb = d0.prev_blob_sha ? await hub.rollbackPatch(repo, d0.path, d0.prev_blob_sha) : null;
+              if (rb && rb.execution && rb.execution.status === 'APPLIED') undone++;
+            }
+            return halt((ex.error_code || 'PATCH_FAILED') + ' on ' + f.path + ': ' + ex.error + ' | ROLLED BACK ' + undone + '/' + results.length);
+          }
+          results.push(res);
+        }
+      }
 
-      retryCount = 0;
+      var sha = '';
+      results.forEach(function (r) {
+        var vd = r.execution.verified_diff || {};
+        sha = vd.commit_sha || sha;
+        if (vd.prev_blob_sha) appliedCommits.push({ cmd_id: r.cmd_id || '', repo: vd.repo || ('888znq/' + repo), shortRepo: repo, path: vd.path, prev_blob_sha: vd.prev_blob_sha, commit_sha: vd.commit_sha || '', ts: istNow() });
+        addLog('OK', 'COMMIT ' + vd.path + ' @ ' + String(vd.commit_sha || '').slice(0, 7));
+      });
+      saveRollbackStack();
       showReask = false;
-      setState('VERIFIED', 'Deployed', 100);
-      schedulePreviewRefresh(activeRepo);
-      setTimeout(function () {
-        if (state === 'VERIFIED') setState('IDLE', '', 0);
-      }, 5000);
+      if (!sha) return halt('NO_COMMIT_SHA: deploy cannot be confirmed');
+      watchDeploy(repo, sha).catch(function (err) { halt('BUILD_WATCH: ' + String((err && err.message) || err)); });
+    } catch (err) {
+      halt('EXCEPTION: ' + String((err && err.message) || err));
     } finally {
       busy = false;
     }
@@ -526,13 +543,25 @@
       return;
     }
 
-    if (d.aiStreaming === true) return;
+    if (d.aiStreaming === true) {
+      clearTimeout(endTimer);
+      if (state === 'PRIMING' || state === 'WEB_THINKING' || state === 'RETRYING') setState(state);
+      return;
+    }
 
     if (typeof d.aiReply === 'string' && d.aiFinal === true) {
       var codes = Array.isArray(d.aiCode) ? d.aiCode.filter(function (c) {
         return c && (c.indexOf(TOK_SPLIT) >= 0 || /^[ \t]*={2,}\s*FILE:/im.test(c) || c.indexOf(TOK_DELETE) >= 0);
       }) : [];
       var full = codes.length ? codes.join('\n' + TOK_BLOCK + '\n') : d.aiReply;
+      clearTimeout(endTimer);
+      if (d.aiEnd === false && state !== 'PRIMING') {
+        endTimer = setTimeout(function () {
+          if (parseStrictPatch(full).ok) sendRepairPrompt('CUT_OFF_REPLY', '', 0, 'Missing ===END_PATCH===');
+          else processWebResponse(full);
+        }, 8000);
+        return;
+      }
       processWebResponse(full);
     }
   }

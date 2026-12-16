@@ -637,6 +637,7 @@
       var key = isFinal === true ? snap.sig : (snap.sig + '|P');
       if (key === lastKey) return;
       lastKey = key;
+      var ended = [text].concat(snap.codes).join('\n').indexOf('===END_PATCH===') >= 0;
       /* STRIP_END_PATCH_TOKEN */
       var cleanText = text.replace(/\r?\n?===END_PATCH===/g, '');
       var cleanCodes = snap.codes.map(function (c) { return String(c || '').replace(/\r?\n?===END_PATCH===/g, ''); });
@@ -644,7 +645,7 @@
       var patchBody = patchCodes.length ? patchCodes.join('\n===BLOCK===\n') : (cleanText.indexOf('===SPLIT===') >= 0 ? cleanText : '');
       if (patchBody) {
         var pNorm = patchBody.replace(/\r\n/g, '\n').trim();
-        var pKey = pNorm.length + ':' + pNorm.slice(0, 80) + ':' + pNorm.slice(-80);
+        var pKey = ended + ':' + pNorm.length + ':' + pNorm.slice(0, 80) + ':' + pNorm.slice(-80);
         if (pKey === lastPatchKey) return;
         lastPatchKey = pKey;
       }
@@ -652,7 +653,8 @@
         aiReply: cleanText,
         aiCode: cleanCodes,
         aiSite: siteId,
-        aiFinal: isFinal === true
+        aiFinal: isFinal === true,
+        aiEnd: ended
       });
     }
 
@@ -787,7 +789,7 @@
         }, fastDone ? FAST_SETTLE_MS : 600);
       } else {
         turnSawStop = false;
-        report(false, snap);
+        report(hubWatchOn, snap);
       }
     }
 
@@ -1011,8 +1013,8 @@ window.addEventListener('message', function (e) {
     sendStartedAt = Date.now();
     ignoreFocusUntil = Date.now() + 1400;
     if (d.nuts === true) nutsOn = false;
-    if (d.hubWatch === true) {
-      hubWatchOn = true;
+    hubWatchOn = d.hubWatch === true;
+    if (hubWatchOn) {
       FAST_DONE_IDLE_MS = 800;
     }
     send(d.sendToAI, 0);

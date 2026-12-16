@@ -142,6 +142,7 @@
     ui.rollbackBtn.textContent = s.rollbackCount ? ('ROLLBACK (' + s.rollbackCount + ')') : 'ROLLBACK';
     ui.payloadBtn.classList.toggle('is-busy', s.state === 'WEB_THINKING' || s.state === 'PATCHING' || s.state === 'RETRYING');
     ui.logsBtn.classList.toggle('has-err', s.state === 'HALTED_NEEDS_USER');
+    ui.logsBtn.textContent = s.state === 'RETRYING' ? ('RETRY ' + s.retryCount + '/' + s.maxRetries) : s.state === 'HALTED_NEEDS_USER' ? 'HALTED' : s.state === 'BUILDING' ? 'BUILD' : s.state === 'VERIFIED' ? 'LIVE' : 'LOGS';
 
     populateRepoDropdown();
 

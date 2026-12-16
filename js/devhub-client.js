@@ -609,6 +609,10 @@
       }
     }
 
+    if (!isDelete && String(curText || '').length > 500 && nextText.length < String(curText).length * 0.5) {
+      return { ok: false, error_code: 'SUSPICIOUS_SHRINK', blockIndex: 1, error: filePath + ' would lose over half its content' };
+    }
+
     return {
       ok: true,
       isDelete: isDelete,
@@ -616,6 +620,56 @@
       blocksCount: blocks.length,
       deltaChars: isDelete ? -String(curText || '').length : (nextText.length - String(curText || '').length)
     };
+  }
+
+  function nearLines(cur, patchBody, idx) {
+    var block = String(patchBody || '').split(/^[ \t]*===BLOCK===[ \t]*$/m)[(idx || 1) - 1] || '';
+    var want = block.split('===SPLIT===')[0].split('\n').map(function (l) { return l.trim(); })
+      .filter(function (l) { return l.length > 5; }).sort(function (a, b) { return b.length - a.length; });
+    var lines = String(cur || '').split('\n'), at = 0;
+    for (var w = 0; w < want.length; w++) {
+      var hit = lines.findIndex(function (l) { return l.trim() === want[w]; });
+      if (hit >= 0) { at = hit; break; }
+    }
+    return lines.slice(Math.max(0, at - 8), at + 25).join('\n');
+  }
+
+  async function buildLog(id, run) {
+    var notes = await ghApi('/repos/' + id + '/check-runs/' + run.id + '/annotations', 'GET');
+    var out = (notes.ok && notes.data || []).map(function (n) { return n.path + ':' + n.start_line + ' ' + n.message; }).join('\n');
+    try {
+      var r = await fetch('https://api.github.com/repos/' + id + '/actions/jobs/' + run.id + '/logs', { headers: { Authorization: 'Bearer ' + getGhToken() } });
+      if (r.ok) out += '\n' + (await r.text()).slice(-2000);
+    } catch (e) { out += '\n(full log blocked: ' + e.message + ')'; }
+    return run.name + ' ' + (run.html_url || '') + '\n' + out;
+  }
+
+  // Resolves LIVE only when GitHub reports a finished deploy for this exact commit
+  async function confirmDeploy(repo, sha) {
+    var meta = resolveRepoMeta(repo), base = '/repos/' + meta.id, start = Date.now(), lastErr = '';
+    var needsDeploy = meta.kind === 'render' || meta.kind === 'extos';
+    if (!getGhToken()) return { status: 'UNCONFIRMED', detail: 'no GitHub token in this app' };
+    while (Date.now() - start < 480000) {
+      await new Promise(function (r) { setTimeout(r, 10000); });
+      var cr = await ghApi(base + '/commits/' + sha + '/check-runs', 'GET');
+      var st = await ghApi(base + '/commits/' + sha + '/status', 'GET');
+      var dp = await ghApi(base + '/deployments?sha=' + sha, 'GET');
+      if (!cr.ok || !st.ok || !dp.ok) { lastErr = cr.error || st.error || dp.error; continue; }
+      var runs = cr.data.check_runs || [], states = (st.data.statuses || []).map(function (s) { return s.state; });
+      for (var i = 0; i < dp.data.length; i++) {
+        var ds = await ghApi(base + '/deployments/' + dp.data[i].id + '/statuses?per_page=1', 'GET');
+        states.push(ds.ok && ds.data[0] ? ds.data[0].state : 'pending');
+      }
+      var failed = runs.find(function (x) { return /failure|timed_out|cancelled|action_required/.test(x.conclusion || ''); });
+      if (failed) return { status: 'FAILED', detail: await buildLog(meta.id, failed) };
+      if (states.some(function (s) { return s === 'failure' || s === 'error'; })) return { status: 'FAILED', detail: 'Deploy reported failure for ' + sha };
+      var done = runs.every(function (x) { return x.status === 'completed'; }) &&
+        states.every(function (s) { return s === 'success' || s === 'inactive'; });
+      var seen = needsDeploy ? states.length > 0 : runs.length + states.length > 0;
+      if (done && seen && Date.now() - start > 30000) return { status: 'LIVE', detail: '' };
+      if (!seen && !runs.length && Date.now() - start > 180000) break;
+    }
+    return { status: 'UNCONFIRMED', detail: lastErr || 'GitHub shows no finished deploy; check the host dashboard' };
   }
 
   // Atomic preflight: validates ALL files in a multi-file patch before committing file 1
@@ -646,7 +700,8 @@
           path: f.path,
           blockIndex: sim.blockIndex || 1,
           error_code: sim.error_code,
-          error: sim.error
+          error: sim.error,
+          actual: nearLines(rd.content, f.patchBody, sim.blockIndex)
         });
       } else {
         snapshots[f.path] = {
@@ -712,7 +767,7 @@
       var curText = exists ? b64ToUtf8(cur.data.content || '').replace(/\r\n/g, '\n') : '';
       var sim = applyPatchBodyToText(curText, exists, f.path, f.patchBody);
       if (!sim.ok) {
-        errors.push({ path: f.path, blockIndex: sim.blockIndex || 1, error_code: sim.error_code, error: sim.error });
+        errors.push({ path: f.path, blockIndex: sim.blockIndex || 1, error_code: sim.error_code, error: sim.error, actual: nearLines(curText, f.patchBody, sim.blockIndex) });
       } else {
         prepared.push({
           path: f.path,
@@ -802,7 +857,7 @@
   }
 
   async function dispatchBatch(repo, files) {
-    if (!isHubReady()) {
+    if (!isHubReady() || getGhToken()) {
       return await dispatchBatchDirectGitHub(repo, files);
     }
     // Hub mode uses per-file enqueue after atomic preflight (handled by PatchOrchestrator)
@@ -985,6 +1040,7 @@
     preflightValidate: preflightValidate,
     dispatchPatch: dispatchPatch,
     dispatchBatch: dispatchBatch,
+    confirmDeploy: confirmDeploy,
     rollbackPatch: rollbackPatch,
     triggerApkCloudBuild: triggerApkCloudBuild
   };
