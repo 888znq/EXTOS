@@ -1,4 +1,4 @@
-/* EXTOS_CMD_CENTER_V1 - High-contrast edge-to-edge Command Center HUD (#000432 / #2E7D32 / #C62828) */
+/* EXTOS_CMD_CENTER_V2 - Zero-Noise 2-Pane Split + Single Compact Bottom Bar (#000432 / #2E7D32 / #C62828) */
 :root {
   --cmd-navy: #000432;
   --cmd-surface: #0a104a;
@@ -9,18 +9,35 @@
   --cmd-text: #FFFFFF;
 }
 
-body.cmd-zen-chrome .cr-strip,
-body.cmd-zen-chrome #taskbarMain,
-body.cmd-zen-chrome #bmBar,
-body.cmd-zen-chrome #devBottomBar {
+/* Default Noise-Free Mode: hide ALL top chrome, pane headers, floating zoom dots, and duplicate legacy bottom bars */
+body.cmd-clean-ui .cr-strip,
+body.cmd-clean-ui #taskbarMain,
+body.cmd-clean-ui #bmBar,
+body.cmd-clean-ui #devBottomBar,
+body.cmd-clean-ui #ext-voice-bar,
+body.cmd-clean-ui #apk-dock,
+body.cmd-clean-ui .pane-bar,
+body.cmd-clean-ui .zoom-controls {
   display: none !important;
 }
 
-body.cmd-hud-ready #ext-voice-bar {
+/* Even in Legacy UI mode, keep duplicate voice/apk docks hidden so only one bottom bar exists */
+body.cmd-hud-ready #ext-voice-bar,
+body.cmd-hud-ready #apk-dock {
   display: none !important;
 }
 
-#cmd-repo-bar {
+body.cmd-clean-ui #frame,
+body.cmd-clean-ui #panesWrapper {
+  background: var(--cmd-navy) !important;
+}
+
+body.cmd-clean-ui .panes-wrapper:not(.solo) .pane-body {
+  border-left: 2px solid var(--cmd-navy) !important;
+}
+
+/* Single Compact Bottom Bar (38px, edge-to-edge, 2px gaps, zero borders) */
+#cmd-dock {
   flex: 0 0 38px;
   height: 38px;
   min-height: 38px;
@@ -30,93 +47,45 @@ body.cmd-hud-ready #ext-voice-bar {
   padding: 2px;
   box-sizing: border-box;
   background: var(--cmd-navy);
-  overflow: hidden;
-  z-index: 65;
+  z-index: 70;
   user-select: none;
 }
 
-#cmd-repo-scroll {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-}
-#cmd-repo-scroll::-webkit-scrollbar { display: none; }
-
-.cmd-repo-pill,
-.cmd-bar-util {
+#cmd-repo-select {
   flex: 0 0 auto;
+  min-width: 124px;
+  max-width: 185px;
   border: 0;
   border-radius: 0;
-  margin: 0;
-  padding: 0 10px;
-  background: var(--cmd-surface);
-  color: var(--cmd-text);
-  font: 700 11px/1 ui-monospace, Menlo, Consolas, monospace;
+  padding: 0 8px;
+  background: var(--cmd-green);
+  color: #FFFFFF;
+  font: 800 11px/1 ui-monospace, Menlo, Consolas, monospace;
   letter-spacing: 0.3px;
   cursor: pointer;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  outline: none;
 }
-.cmd-repo-pill:hover,
-.cmd-bar-util:hover { filter: brightness(1.22); }
-.cmd-repo-pill.active { background: var(--cmd-green); color: #FFFFFF; }
-.cmd-bar-util.mode-hub { background: var(--cmd-blue); }
-.cmd-bar-util.mode-gh  { background: #37474F; }
-.cmd-bar-util.zen-on   { background: var(--cmd-green); }
-
-#cmd-state-strip {
-  flex: 0 0 24px;
-  height: 24px;
-  min-height: 24px;
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
-  padding: 0 2px 2px 2px;
-  box-sizing: border-box;
+#cmd-repo-select option {
   background: var(--cmd-navy);
-  z-index: 64;
-  user-select: none;
+  color: #FFFFFF;
+  font-weight: 700;
 }
 
-#cmd-state-badge {
-  flex: 0 0 auto;
-  min-width: 108px;
-  padding: 0 8px;
-  display: inline-flex;
+/* Inline Status + Progress Pill (tap toggles bottom Log Drawer) */
+#cmd-status-pill {
+  flex: 1 1 auto;
+  min-width: 90px;
+  position: relative;
+  display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 6px;
+  padding: 0 8px;
   background: var(--cmd-surface);
   color: #FFFFFF;
-  font: 800 10px/1 ui-monospace, Menlo, Consolas, monospace;
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
-}
-#cmd-state-strip[data-state="VOICE_LIVE"] #cmd-state-badge,
-#cmd-state-strip[data-state="VERIFIED"] #cmd-state-badge { background: var(--cmd-green); }
-#cmd-state-strip[data-state="PRIMING"] #cmd-state-badge,
-#cmd-state-strip[data-state="WEB_THINKING"] #cmd-state-badge { background: var(--cmd-blue); }
-#cmd-state-strip[data-state="PATCHING"] #cmd-state-badge,
-#cmd-state-strip[data-state="RETRYING"] #cmd-state-badge { background: var(--cmd-amber); }
-#cmd-state-strip[data-state="HALTED_NEEDS_USER"] #cmd-state-badge { background: var(--cmd-red); }
-
-#cmd-progress-wrap {
-  flex: 1 1 auto;
-  min-width: 0;
-  position: relative;
-  background: var(--cmd-surface);
-  display: flex;
-  align-items: center;
-  padding: 0 8px;
-  overflow: hidden;
   cursor: pointer;
+  overflow: hidden;
 }
+
 #cmd-progress-fill {
   position: absolute;
   left: 0;
@@ -127,75 +96,113 @@ body.cmd-hud-ready #ext-voice-bar {
   transition: width 0.2s ease;
   pointer-events: none;
 }
-#cmd-state-strip[data-state="HALTED_NEEDS_USER"] #cmd-progress-fill {
+#cmd-status-pill[data-state="HALTED_NEEDS_USER"] #cmd-progress-fill {
   width: 100% !important;
-  background: rgba(198, 40, 40, 0.78);
+  background: rgba(198, 40, 40, 0.85);
 }
-#cmd-state-strip[data-state="PRIMING"] #cmd-progress-fill,
-#cmd-state-strip[data-state="WEB_THINKING"] #cmd-progress-fill,
-#cmd-state-strip[data-state="PATCHING"] #cmd-progress-fill,
-#cmd-state-strip[data-state="RETRYING"] #cmd-progress-fill {
+#cmd-status-pill[data-state="VERIFIED"] #cmd-progress-fill {
+  width: 100% !important;
+  background: rgba(46, 125, 50, 0.85);
+}
+#cmd-status-pill[data-state="PRIMING"] #cmd-progress-fill,
+#cmd-status-pill[data-state="WEB_THINKING"] #cmd-progress-fill,
+#cmd-status-pill[data-state="PATCHING"] #cmd-progress-fill,
+#cmd-status-pill[data-state="RETRYING"] #cmd-progress-fill {
   width: 35%;
-  background: rgba(21, 101, 192, 0.75);
+  background: rgba(21, 101, 192, 0.78);
   animation: cmdIndet 1.15s linear infinite;
 }
-#cmd-state-strip[data-state="RETRYING"] #cmd-progress-fill {
-  background: rgba(199, 119, 0, 0.8);
+#cmd-status-pill[data-state="RETRYING"] #cmd-progress-fill {
+  background: rgba(199, 119, 0, 0.85);
 }
 @keyframes cmdIndet {
   0%   { transform: translateX(-100%); }
   100% { transform: translateX(300%); }
 }
 
+#cmd-state-badge {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  padding: 3px 6px;
+  background: rgba(0, 4, 50, 0.65);
+  color: #FFFFFF;
+  font: 800 10px/1 ui-monospace, Menlo, Consolas, monospace;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+#cmd-status-pill[data-state="VOICE_LIVE"] #cmd-state-badge,
+#cmd-status-pill[data-state="VERIFIED"] #cmd-state-badge { background: var(--cmd-green); }
+#cmd-status-pill[data-state="PRIMING"] #cmd-state-badge,
+#cmd-status-pill[data-state="WEB_THINKING"] #cmd-state-badge { background: var(--cmd-blue); }
+#cmd-status-pill[data-state="PATCHING"] #cmd-state-badge,
+#cmd-status-pill[data-state="RETRYING"] #cmd-state-badge { background: var(--cmd-amber); }
+#cmd-status-pill[data-state="HALTED_NEEDS_USER"] #cmd-state-badge { background: var(--cmd-red); }
+
 #cmd-status-text {
   position: relative;
   z-index: 1;
-  color: #FFFFFF;
+  flex: 1 1 auto;
+  min-width: 0;
   font: 600 10px/1 ui-monospace, Menlo, Consolas, monospace;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-#cmd-btn-reask-strip {
-  display: none;
+#cmd-dock button {
   flex: 0 0 auto;
   border: 0;
-  padding: 0 8px;
-  background: var(--cmd-amber);
-  color: #FFFFFF;
-  font: 800 10px/1 ui-monospace, Menlo, Consolas, monospace;
-  cursor: pointer;
-}
-#cmd-btn-reask-strip.show { display: inline-flex; align-items: center; }
-
-#cmd-chevron-btn {
-  flex: 0 0 28px;
-  width: 28px;
-  border: 0;
+  border-radius: 0;
+  padding: 0 12px;
   background: var(--cmd-surface);
   color: #FFFFFF;
-  font: 700 11px/1 ui-monospace, monospace;
+  font: 800 11px/1 ui-monospace, Menlo, Consolas, monospace;
+  letter-spacing: 0.4px;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
 }
+#cmd-dock button:hover { filter: brightness(1.18); }
 
+#cmd-btn-reask-bar {
+  display: none;
+  background: var(--cmd-amber) !important;
+}
+#cmd-btn-reask-bar.show { display: inline-flex; }
+
+#cmd-btn-mic.is-live       { background: var(--cmd-green); }
+#cmd-btn-mic.is-muted      { background: var(--cmd-amber); }
+#cmd-btn-mic.is-connecting { background: var(--cmd-blue); }
+#cmd-btn-payload           { background: var(--cmd-blue); }
+#cmd-btn-payload.is-busy   { background: var(--cmd-amber); }
+#cmd-btn-end {
+  display: none;
+  padding: 0 10px !important;
+  background: var(--cmd-red) !important;
+}
+#cmd-btn-end.show { display: inline-flex; }
+
+/* Collapsible Bottom Drawer (0px collapsed -> 42vh expanded) */
 #cmd-log-drawer {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: 42px;
+  bottom: 38px;
   height: 0;
-  max-height: 45vh;
+  max-height: 42vh;
   background: var(--cmd-navy);
   color: #FFFFFF;
   z-index: 2147483500;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  transition: height 0.18s ease;
-  box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.65);
+  transition: height 0.16s ease;
+  box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.7);
 }
-#cmd-log-drawer.open { height: 45vh; }
+#cmd-log-drawer.open { height: 42vh; }
 
 #cmd-log-actions {
   flex: 0 0 32px;
@@ -205,11 +212,14 @@ body.cmd-hud-ready #ext-voice-bar {
   gap: 2px;
   padding: 2px;
   background: #00021c;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+#cmd-log-actions::-webkit-scrollbar { display: none; }
 #cmd-log-actions button {
   flex: 0 0 auto;
   border: 0;
-  padding: 0 10px;
+  padding: 0 9px;
   background: var(--cmd-surface);
   color: #FFFFFF;
   font: 800 10px/1 ui-monospace, Menlo, Consolas, monospace;
@@ -220,7 +230,9 @@ body.cmd-hud-ready #ext-voice-bar {
 #cmd-log-actions button.btn-rollback { background: var(--cmd-red); }
 #cmd-log-actions button.btn-retry    { background: var(--cmd-green); }
 #cmd-log-actions button.btn-reask    { background: var(--cmd-amber); }
-#cmd-log-actions .cmd-log-spacer     { flex: 1 1 auto; }
+#cmd-log-actions button.mode-hub     { background: var(--cmd-blue); }
+#cmd-log-actions button.legacy-on    { background: var(--cmd-green); }
+#cmd-log-actions .cmd-log-spacer     { flex: 1 1 auto; min-width: 8px; }
 
 #cmd-log-body {
   flex: 1 1 auto;
@@ -238,43 +250,7 @@ body.cmd-hud-ready #ext-voice-bar {
 .cmd-log-line.lvl-ERR  { color: #FF8A80; font-weight: 700; }
 .cmd-log-line.lvl-INFO { color: #E3F2FD; }
 
-#cmd-dock {
-  flex: 0 0 42px;
-  height: 42px;
-  min-height: 42px;
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
-  padding: 2px;
-  box-sizing: border-box;
-  background: var(--cmd-navy);
-  z-index: 66;
-  user-select: none;
-}
-#cmd-dock button {
-  flex: 1 1 0;
-  min-width: 0;
-  border: 0;
-  border-radius: 0;
-  background: var(--cmd-surface);
-  color: #FFFFFF;
-  font: 800 11px/1 ui-monospace, Menlo, Consolas, monospace;
-  letter-spacing: 0.4px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  white-space: nowrap;
-}
-#cmd-dock button:hover { filter: brightness(1.18); }
-#cmd-dock #cmd-btn-mic.is-live       { background: var(--cmd-green); }
-#cmd-dock #cmd-btn-mic.is-muted      { background: var(--cmd-amber); }
-#cmd-dock #cmd-btn-mic.is-connecting { background: var(--cmd-blue); }
-#cmd-dock #cmd-btn-payload.is-busy   { background: var(--cmd-blue); }
-#cmd-dock #cmd-btn-logs.has-err      { background: var(--cmd-red); }
-#cmd-dock #cmd-btn-end               { background: var(--cmd-red); }
-
+/* DEV_HUB Config Modal */
 #cmd-cfg-modal {
   position: fixed;
   inset: 0;

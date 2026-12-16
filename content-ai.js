@@ -948,13 +948,18 @@ var ignoreFocusUntil = 0;
 var lastFocusEmit = 0;
 var hubWatchOn = false;
 
+/* EXTOS_CMD_CENTER_V2_PING - Reliable Gemini input box focus detection */
 function emitPromptFocus(ev) {
   var now = Date.now();
   if (now < ignoreFocusUntil || now - lastFocusEmit < 650) return;
   var inp = findInput();
-  if (!inp) return;
   var t = ev && ev.target;
-  if (t && (t === inp || inp.contains(t))) {
+  var hitBox = false;
+  if (t) {
+    if (inp && (t === inp || inp.contains(t))) hitBox = true;
+    else if (t.closest && t.closest('rich-textarea, .text-input-field, .input-area-container, [contenteditable="true"][role="textbox"]')) hitBox = true;
+  }
+  if (hitBox) {
     lastFocusEmit = now;
     up({ aiPromptFocused: true, aiSite: siteId });
   }
@@ -988,6 +993,10 @@ window.addEventListener('message', function (e) {
   if (e.source !== window.parent) return;
   var d = e.data;
   if (!d || typeof d !== 'object') return;
+  if (d.aiPing === true) {
+    if (detectAiInterface() || findInput()) { aiActivated = true; announceReady(); }
+    return;
+  }
   if (typeof d.nutsMode === 'boolean') {
     nutsOn = d.nutsMode;
     if (nutsOn && detectAiInterface()) announceReady();

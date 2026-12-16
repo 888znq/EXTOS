@@ -1,4 +1,4 @@
-/* EXTOS_CMD_CENTER_V1 - Strict Pre-Flight PatchParser + Closed-Loop RetryOrchestrator */
+/* EXTOS_CMD_CENTER_V2 - Strict PatchParser + Bulletproof Gemini Bridge + Closed-Loop RetryOrchestrator */
 (function () {
   'use strict';
 
@@ -56,22 +56,10 @@
     var hasDel     = body.indexOf(TOK_DELETE) >= 0;
 
     if (!hasFileHdr && !hasSplit && !hasDel) {
-      return {
-        ok: false,
-        errorCode: 'PARSE_NO_PATCH_FOUND',
-        error: 'Response contains no ==== FILE: ==== or ===SPLIT=== patch markers.',
-        failingBlockIndex: 0,
-        failingPath: ''
-      };
+      return { ok: false, errorCode: 'PARSE_NO_PATCH_FOUND', error: 'Response contains no ==== FILE: ==== or ===SPLIT=== patch markers.', failingBlockIndex: 0, failingPath: '' };
     }
     if (!hasFileHdr) {
-      return {
-        ok: false,
-        errorCode: 'MALFORMED_PATCH_BLOCK',
-        error: 'Found ===SPLIT=== without a ==== FILE: <path> ==== header.',
-        failingBlockIndex: 1,
-        failingPath: ''
-      };
+      return { ok: false, errorCode: 'MALFORMED_PATCH_BLOCK', error: 'Found ===SPLIT=== without a ==== FILE: <path> ==== header.', failingBlockIndex: 1, failingPath: '' };
     }
 
     var fileRe  = /^[ \t]*={2,}\s*FILE:\s*(.*?)\s*={2,}[ \t]*\n?/im;
@@ -85,53 +73,22 @@
         if (pieces[p] && pieces[p].trim()) units.push(pieces[p].trim());
       }
     }
-
     if (!units.length) {
-      return {
-        ok: false,
-        errorCode: 'MALFORMED_PATCH_BLOCK',
-        error: 'Empty patch structure after splitting blocks.',
-        failingBlockIndex: 1,
-        failingPath: ''
-      };
+      return { ok: false, errorCode: 'MALFORMED_PATCH_BLOCK', error: 'Empty patch structure after splitting blocks.', failingBlockIndex: 1, failingPath: '' };
     }
 
-    var grouped = {};
-    var order = [];
-    var lastPath = '';
-    var blockIdx = 0;
-
+    var grouped = {}, order = [], lastPath = '', blockIdx = 0;
     for (var i = 0; i < units.length; i++) {
       blockIdx++;
       var unit = units[i];
       var fm = fileRe.exec(unit);
-      var fp = '';
-      var rest = '';
-      if (fm) {
-        fp = cleanPath(fm[1]);
-        rest = unit.slice(fm.index + fm[0].length);
-        lastPath = fp;
-      } else if (lastPath) {
-        fp = lastPath;
-        rest = unit;
-      } else {
-        return {
-          ok: false,
-          errorCode: 'MALFORMED_PATCH_BLOCK',
-          error: 'Block ' + blockIdx + ' is missing a ==== FILE: <path> ==== header.',
-          failingBlockIndex: blockIdx,
-          failingPath: ''
-        };
-      }
+      var fp = '', rest = '';
+      if (fm) { fp = cleanPath(fm[1]); rest = unit.slice(fm.index + fm[0].length); lastPath = fp; }
+      else if (lastPath) { fp = lastPath; rest = unit; }
+      else { return { ok: false, errorCode: 'MALFORMED_PATCH_BLOCK', error: 'Block ' + blockIdx + ' missing ==== FILE: <path> ====', failingBlockIndex: blockIdx, failingPath: '' }; }
 
       if (!fp || fp.indexOf('..') >= 0 || /^\/|^\s*$/.test(fp)) {
-        return {
-          ok: false,
-          errorCode: 'MALFORMED_PATCH_BLOCK',
-          error: 'Block ' + blockIdx + ' has an invalid or empty file path.',
-          failingBlockIndex: blockIdx,
-          failingPath: fp
-        };
+        return { ok: false, errorCode: 'MALFORMED_PATCH_BLOCK', error: 'Block ' + blockIdx + ' has invalid file path.', failingBlockIndex: blockIdx, failingPath: fp };
       }
 
       var sm = splitRe.exec(rest);
@@ -141,29 +98,15 @@
           grouped[fp].push({ index: blockIdx, oldStr: '', newStr: TOK_DELETE, isDelete: true, raw: TOK_DELETE });
           continue;
         }
-        return {
-          ok: false,
-          errorCode: 'MALFORMED_PATCH_BLOCK',
-          error: 'Block ' + blockIdx + ' (' + fp + ') is missing ===SPLIT=== delimiter.',
-          failingBlockIndex: blockIdx,
-          failingPath: fp
-        };
+        return { ok: false, errorCode: 'MALFORMED_PATCH_BLOCK', error: 'Block ' + blockIdx + ' (' + fp + ') missing ===SPLIT=== delimiter.', failingBlockIndex: blockIdx, failingPath: fp };
       }
 
       var oldStr = rest.slice(0, sm.index).replace(/^\n+|\n+$/g, '');
       var newStr = rest.slice(sm.index + sm[0].length).replace(/^\n+|\n+$/g, '');
       var isDel = newStr.trim() === TOK_DELETE;
-
       if (!isDel && !oldStr.trim()) {
-        return {
-          ok: false,
-          errorCode: 'MALFORMED_PATCH_BLOCK',
-          error: 'Block ' + blockIdx + ' (' + fp + ') has an empty OLD anchor before ===SPLIT===.',
-          failingBlockIndex: blockIdx,
-          failingPath: fp
-        };
+        return { ok: false, errorCode: 'MALFORMED_PATCH_BLOCK', error: 'Block ' + blockIdx + ' (' + fp + ') has empty OLD anchor.', failingBlockIndex: blockIdx, failingPath: fp };
       }
-
       if (!grouped[fp]) { grouped[fp] = []; order.push(fp); }
       grouped[fp].push({
         index: blockIdx,
@@ -175,23 +118,18 @@
     }
 
     var files = order.map(function (path) {
-      return {
-        path: path,
-        blocks: grouped[path],
-        patchBody: grouped[path].map(function (b) { return b.raw; }).join('\n' + TOK_BLOCK + '\n')
-      };
+      return { path: path, blocks: grouped[path], patchBody: grouped[path].map(function (b) { return b.raw; }).join('\n' + TOK_BLOCK + '\n') };
     });
-
     return { ok: true, files: files, totalBlocks: blockIdx };
   }
 
   window.StrictPatchParser = { parse: parseStrictPatch };
 
   var state = 'IDLE';
-  var activeRepo = 'EXTOS';
+  var activeRepo = 'DRVBOT';
   var retryCount = 0;
   var progressPct = 0;
-  var statusText = 'Ready - select a repository pill';
+  var statusText = 'Ready - click Gemini box to speak';
   var showReask = false;
   var lastPrompt = '';
   var lastProcessedSig = '';
@@ -199,6 +137,8 @@
   var logs = [];
   var appliedCommits = [];
   var listeners = [];
+  var lastAiWin = null;
+  var pendingPrimeRepo = '';
 
   try {
     var savedRepo = localStorage.getItem(LS_ACTIVE_REPO);
@@ -253,25 +193,60 @@
     emit();
   }
 
+  function isWinAlive(w) {
+    try { return !!(w && !w.closed && typeof w.postMessage === 'function'); } catch (e) { return false; }
+  }
+
   function findGeminiWin() {
-    if (typeof window.devAiWin === 'function') {
-      var w0 = window.devAiWin();
-      if (w0) return w0;
-    }
+    /* 1. Direct live handle from content-ai.js messages (immune to pane URL/label drift) */
+    if (isWinAlive(lastAiWin)) return lastAiWin;
+
+    /* 2. Global EXTOS AI pane registry populated by js/site-manager.js */
+    try {
+      if (typeof panes !== 'undefined' && panes) {
+        if (window.__aiPaneKey && panes[window.__aiPaneKey] && panes[window.__aiPaneKey].view && isWinAlive(panes[window.__aiPaneKey].view.contentWindow)) {
+          return panes[window.__aiPaneKey].view.contentWindow;
+        }
+        if (window.__aiReadyPanes) {
+          var rKeys = Object.keys(window.__aiReadyPanes);
+          for (var r = 0; r < rKeys.length; r++) {
+            var rp = panes[rKeys[r]];
+            if (rp && rp.view && isWinAlive(rp.view.contentWindow)) return rp.view.contentWindow;
+          }
+        }
+      }
+    } catch (e0) {}
+
+    /* 3. URL match across visible iframes */
+    var aiRe = /^https:\/\/(?:gemini\.google\.com|aistudio\.google\.com|claude\.ai|chatgpt\.com)\b/i;
     var frames = document.querySelectorAll('#panesWrapper .pane:not([hidden]) iframe');
     for (var i = 0; i < frames.length; i++) {
       var src = frames[i].getAttribute('src') || frames[i].src || '';
-      if (/^https:\/\/(?:gemini\.google\.com|aistudio\.google\.com|claude\.ai|chatgpt\.com)\b/i.test(src) && frames[i].contentWindow) {
-        return frames[i].contentWindow;
-      }
+      if (aiRe.test(src) && isWinAlive(frames[i].contentWindow)) return frames[i].contentWindow;
     }
+
+    /* 4. Right pane (#viewBottom) fallback in dual-pane Command Center mode */
+    var rightFrame = document.getElementById('viewBottom');
+    if (rightFrame && isWinAlive(rightFrame.contentWindow) && (rightFrame.getAttribute('src') || '').indexOf('about:blank') !== 0) {
+      return rightFrame.contentWindow;
+    }
+
     return null;
+  }
+
+  function pingGeminiPanes() {
+    var frames = document.querySelectorAll('#panesWrapper iframe');
+    for (var i = 0; i < frames.length; i++) {
+      try {
+        if (frames[i].contentWindow) frames[i].contentWindow.postMessage({ aiPing: true }, '*');
+      } catch (e) {}
+    }
   }
 
   function postToGemini(msgObj) {
     var w = findGeminiWin();
     if (!w) {
-      addLog('ERR', 'No active Gemini pane found. Open https://gemini.google.com in a pane.');
+      pingGeminiPanes();
       return false;
     }
     try {
@@ -285,13 +260,12 @@
 
   function buildPrimingPrompt(repoName) {
     return (
-      'Active target repository set to ' + repoName + '. ' +
-      'All subsequent code change requests apply to this repository. ' +
-      'Output strictly formatted delta patch blocks inside ONE fenced code block using ' +
-      '==== FILE: <path> ====, ===SPLIT===, ===BLOCK===, or ===DELETE=== markers, ' +
-      'with exact non-empty OLD anchor lines copied verbatim before ===SPLIT===, ' +
-      'followed immediately after the closing fence by the single line ===END_PATCH===. ' +
-      'Reply briefly with "READY: ' + repoName + '" to confirm.'
+      'Pull ' + repoName + ' from DEV_HUB and lock it as the active target repository for this chat. ' +
+      'Keep ' + repoName + ' loaded in context for all upcoming requests. ' +
+      'For every subsequent code change request, output strictly formatted delta patch blocks inside ONE fenced code block using ' +
+      '==== FILE: <path> ====, verbatim non-empty OLD anchor lines, ===SPLIT===, NEW lines, ===BLOCK=== (or ===DELETE===), ' +
+      'followed immediately after the closing fence by ===END_PATCH===. ' +
+      'Confirm briefly once ' + repoName + ' context is pulled.'
     );
   }
 
@@ -309,20 +283,27 @@
       window.ExtGeminiLive.notifyRepoChanged(activeRepo);
     }
 
-    addLog('INFO', 'Target repo locked -> ' + activeRepo);
+    try { window.dispatchEvent(new CustomEvent('extos-cmd-repo-selected', { detail: { repo: activeRepo, switchPane: !(opts && opts.switchPane === false) } })); } catch (e3) {}
+
+    addLog('INFO', 'Target repo -> ' + activeRepo);
     if (opts && opts.prime === false) {
-      setState('IDLE', 'Active repo: ' + activeRepo, 0);
+      pendingPrimeRepo = '';
+      setState('IDLE', 'Active: ' + activeRepo + ' (click Gemini box to speak)', 0);
       return true;
     }
 
-    setState('PRIMING', 'Priming Gemini Web for ' + activeRepo + '...', 25);
+    setState('PRIMING', 'Sending 1st prompt: Pull ' + activeRepo + '...', 25);
     var sent = postToGemini({
       sendToAI: buildPrimingPrompt(activeRepo),
       nuts: true,
       hubWatch: true
     });
     if (!sent) {
-      setState('IDLE', 'Locked ' + activeRepo + ' (open Gemini pane to prime)', 0);
+      pendingPrimeRepo = activeRepo;
+      setState('PRIMING', 'Waiting for Gemini pane to prime ' + activeRepo + '...', 15);
+      addLog('WARN', 'Gemini pane still booting - queued 1st prompt for ' + activeRepo);
+    } else {
+      pendingPrimeRepo = '';
     }
     return sent;
   }
@@ -330,9 +311,9 @@
   function onPromptBoxFocused() {
     if (state === 'PRIMING' || state === 'WEB_THINKING' || state === 'PATCHING' || state === 'RETRYING') return;
     if (window.ExtGeminiLive && typeof window.ExtGeminiLive.ensureStarted === 'function') {
-      addLog('INFO', 'Gemini prompt focused -> auto-starting/resuming Voice Live (' + activeRepo + ')');
+      addLog('INFO', 'Gemini input clicked -> arming Voice Live (' + activeRepo + ')');
       window.ExtGeminiLive.ensureStarted('888znq/' + activeRepo);
-      setState('VOICE_LIVE', 'Voice Live active (' + activeRepo + ')', 0);
+      setState('VOICE_LIVE', 'Voice Live armed (' + activeRepo + ')', 0);
     }
   }
 
@@ -345,7 +326,7 @@
       box.dispatchEvent(new Event('input', { bubbles: true }));
     }
     postToGemini({ draftToAI: txt });
-    addLog('INFO', 'Draft synced to Gemini input (' + txt.length + ' chars)');
+    addLog('INFO', 'Draft synced into Gemini box (' + txt.length + ' chars)');
   }
 
   function executePayload(finalPrompt) {
@@ -355,7 +336,7 @@
       txt = box ? box.value.trim() : '';
     }
     if (!txt) {
-      addLog('WARN', 'No draft prompt to send. Speak with Voice Live or type in the prompt box.');
+      addLog('WARN', 'No draft prompt ready - click Gemini input and speak first.');
       return false;
     }
 
@@ -367,7 +348,7 @@
     lastProcessedSig = '';
     retryCount = 0;
     showReask = false;
-    setState('WEB_THINKING', 'Sending payload -> Gemini (' + activeRepo + ')...', 30);
+    setState('WEB_THINKING', 'Sending 2nd prompt -> Gemini (' + activeRepo + ')...', 30);
     addLog('INFO', 'Dispatching payload to Gemini Web', { repo: activeRepo, chars: txt.length });
 
     var ok = postToGemini({
@@ -400,9 +381,15 @@
       'Fix the issue and re-emit the COMPLETE corrected delta patch inside ONE fenced code block using:\n' +
       '==== FILE: <path> ====\n<exact verbatim OLD anchor>\n===SPLIT===\n<NEW code>\n' +
       'Separate multiple blocks with ===BLOCK=== and place ===END_PATCH=== on the line immediately after the closing fence.';
-    addLog('WARN', 'Auto-repair ' + retryCount + '/' + MAX_RETRIES + ' triggered (' + errorCode + ')');
+    addLog('WARN', 'Auto-repair ' + retryCount + '/' + MAX_RETRIES + ' (' + errorCode + ')');
     lastProcessedSig = '';
     postToGemini({ sendToAI: prompt, nuts: true, hubWatch: true });
+  }
+
+  function schedulePreviewRefresh(repoName) {
+    try {
+      window.dispatchEvent(new CustomEvent('extos-cmd-patch-verified', { detail: { repo: repoName } }));
+    } catch (e) {}
   }
 
   async function processWebResponse(responseText) {
@@ -413,22 +400,22 @@
     lastProcessedSig = sig;
 
     if (state === 'PRIMING') {
-      addLog('OK', 'Gemini primed for ' + activeRepo);
-      setState('IDLE', 'Primed: ' + activeRepo + ' (focus box or tap MIC)', 100);
-      setTimeout(function () { if (state === 'IDLE') { progressPct = 0; emit(); } }, 1200);
+      addLog('OK', 'Gemini context primed for ' + activeRepo);
+      setState('IDLE', 'Ready: ' + activeRepo + ' (click Gemini box to speak)', 100);
+      setTimeout(function () { if (state === 'IDLE') { progressPct = 0; emit(); } }, 1500);
       return;
     }
 
     busy = true;
     try {
-      setState('PATCHING', 'Pre-flight validating delta blocks...', 55);
+      setState('PATCHING', 'Validating delta blocks...', 55);
       var parsed = parseStrictPatch(text);
 
       if (!parsed.ok) {
         if (parsed.errorCode === 'PARSE_NO_PATCH_FOUND') {
           showReask = true;
-          addLog('WARN', 'PARSE_NO_PATCH_FOUND: Gemini replied conversationally without patch markers.');
-          setState('IDLE', 'No patch markers found - tap [Re-ask as Patch]', 0);
+          addLog('WARN', 'PARSE_NO_PATCH_FOUND: Gemini replied without patch markers.');
+          setState('IDLE', 'No patch markers - tap RE-ASK', 0);
           return;
         }
         if (parsed.errorCode === 'MALFORMED_PATCH_BLOCK') {
@@ -443,7 +430,7 @@
       for (var i = 0; i < parsed.files.length; i++) {
         var f = parsed.files[i];
         var pct = 60 + Math.round(((i + 1) / parsed.files.length) * 35);
-        setState('PATCHING', 'Dispatching ' + f.path + ' (' + (i + 1) + '/' + parsed.files.length + ')...', pct);
+        setState('PATCHING', 'Patching ' + f.path + ' (' + (i + 1) + '/' + parsed.files.length + ')...', pct);
 
         var res = await window.DevHubClient.dispatchPatch(activeRepo, f.path, f.patchBody);
         var ex = (res && res.execution) ? res.execution : { status: 'FAILED', error: 'Empty DEV_HUB response', error_code: 'AUTH_OR_NETWORK_ERROR' };
@@ -474,7 +461,7 @@
         addLog('ERR', errCode + ' on ' + f.path + ': ' + errText, { cmd_id: res.cmd_id || '', httpStatus: res.httpStatus || 0 });
 
         if (errCode === 'AUTH_OR_NETWORK_ERROR' || res.httpStatus === 401 || res.httpStatus === 403) {
-          setState('HALTED_NEEDS_USER', 'HALTED: Auth/Network error (HTTP ' + (res.httpStatus || 0) + ')', 100);
+          setState('HALTED_NEEDS_USER', 'HALTED: Auth/Network (HTTP ' + (res.httpStatus || 0) + ')', 100);
           return;
         }
 
@@ -493,10 +480,11 @@
 
       retryCount = 0;
       showReask = false;
-      setState('VERIFIED', 'VERIFIED: Applied ' + parsed.files.length + ' file(s) to ' + activeRepo, 100);
+      setState('VERIFIED', 'Applied ' + parsed.files.length + ' file(s) -> deploying ' + activeRepo, 100);
+      schedulePreviewRefresh(activeRepo);
       setTimeout(function () {
         if (state === 'VERIFIED') setState('IDLE', 'Ready (' + activeRepo + ')', 0);
-      }, 4500);
+      }, 6000);
     } finally {
       busy = false;
     }
@@ -505,6 +493,16 @@
   function handleWindowMessage(ev) {
     var d = ev && ev.data;
     if (!d || typeof d !== 'object') return;
+
+    /* Capture live Gemini iframe window handle from ANY content-ai.js event */
+    if ((d.aiPaneReady === true || d.aiPromptFocused === true || d.aiStreaming === true || typeof d.aiReply === 'string') && isWinAlive(ev.source)) {
+      lastAiWin = ev.source;
+      if (pendingPrimeRepo) {
+        var queued = pendingPrimeRepo;
+        pendingPrimeRepo = '';
+        setTimeout(function () { selectRepo(queued, { prime: true, switchPane: false }); }, 350);
+      }
+    }
 
     if (d.aiPromptFocused === true) {
       onPromptBoxFocused();
@@ -541,7 +539,7 @@
     retryCount = 0;
     lastProcessedSig = '';
     setState('WEB_THINKING', 'Re-asking Gemini for strict patch blocks...', 35);
-    addLog('INFO', 'Sending [Re-ask as Patch] prompt to Gemini');
+    addLog('INFO', 'Sending [Re-ask as Patch]');
     postToGemini({
       sendToAI: 'Convert your previous answer for ' + activeRepo + ' into strictly formatted delta patch blocks inside ONE fenced code block using ==== FILE: <path> ====, non-empty OLD anchor, ===SPLIT===, NEW, ===BLOCK===, followed by ===END_PATCH===.',
       nuts: true,
@@ -550,19 +548,13 @@
   }
 
   function retryNow() {
-    if (!lastPrompt) {
-      addLog('WARN', 'No previous payload stored to retry.');
-      return;
-    }
+    if (!lastPrompt) { addLog('WARN', 'No previous payload to retry.'); return; }
     retryCount = 0;
     executePayload(lastPrompt);
   }
 
   async function rollbackLast() {
-    if (!appliedCommits.length) {
-      addLog('WARN', 'Rollback stack is empty.');
-      return false;
-    }
+    if (!appliedCommits.length) { addLog('WARN', 'Rollback stack is empty.'); return false; }
     var item = appliedCommits[appliedCommits.length - 1];
     setState('PATCHING', 'Rolling back ' + item.path + '...', 60);
     addLog('WARN', 'Rolling back ' + item.path + ' -> blob ' + item.prev_blob_sha.slice(0, 7));
@@ -573,6 +565,7 @@
       saveRollbackStack();
       addLog('OK', 'ROLLBACK APPLIED: ' + item.path + ' @ ' + ((ex.verified_diff && ex.verified_diff.commit_sha) || '').slice(0, 7));
       setState('VERIFIED', 'Rolled back ' + item.path, 100);
+      schedulePreviewRefresh(item.shortRepo || activeRepo);
       return true;
     }
     addLog('ERR', 'ROLLBACK FAILED: ' + (ex.error || 'Unknown error'));
@@ -580,12 +573,10 @@
     return false;
   }
 
-  function clearLogs() {
-    logs = [];
-    emit();
-  }
+  function clearLogs() { logs = []; emit(); }
 
   window.addEventListener('message', handleWindowMessage);
+  setTimeout(pingGeminiPanes, 1200);
 
   window.PatchOrchestrator = {
     getState: snapshot,
@@ -599,6 +590,7 @@
     rollbackLast: rollbackLast,
     clearLogs: clearLogs,
     addLog: addLog,
+    pingGeminiPanes: pingGeminiPanes,
     getActiveRepo: function () { return activeRepo; }
   };
 })();
