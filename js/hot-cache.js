@@ -112,11 +112,21 @@
     if (delta.headOid && e.headOid && e.headOid === delta.headOid) return false;
 
     if (delta.headOid) e.headOid = String(delta.headOid);
-    if (delta.upserts && typeof delta.upserts === 'object') {
+    var normalizedUpserts = {};
+    if (Array.isArray(delta.upserts)) {
+      delta.upserts.forEach(function (item) {
+        if (!item || !item.path) return;
+        var txt = (typeof item.content === 'string') ? item.content.replace(/\r\n/g, '\n') : '';
+        e.files[item.path] = txt;
+        normalizedUpserts[item.path] = { content: txt, sha: item.sha || '' };
+      });
+    } else if (delta.upserts && typeof delta.upserts === 'object') {
       Object.keys(delta.upserts).forEach(function (fp) {
         var v = delta.upserts[fp];
-        var txt = (typeof v === 'string') ? v : (v && typeof v.content === 'string' ? v.content : '');
-        e.files[fp] = txt.replace(/\r\n/g, '\n');
+        var txt = ((typeof v === 'string') ? v : (v && typeof v.content === 'string' ? v.content : '')).replace(/\r\n/g, '\n');
+        var sha = (v && typeof v.sha === 'string') ? v.sha : '';
+        e.files[fp] = txt;
+        normalizedUpserts[fp] = { content: txt, sha: sha };
       });
     }
     if (Array.isArray(delta.deletes)) {
@@ -126,7 +136,7 @@
     persistRepoAsync(repoId);
 
     if (window.UniversalRepo && typeof window.UniversalRepo.applyHotDelta === 'function') {
-      try { window.UniversalRepo.applyHotDelta(repoId, delta.upserts || {}, delta.deletes || []); } catch (err) {}
+      try { window.UniversalRepo.applyHotDelta(repoId, normalizedUpserts, delta.deletes || []); } catch (err) {}
     }
     if (typeof window.devLog === 'function') {
       window.devLog('HOTCACHE', 'L2 SSE sync ' + repoId + ' @ ' + String(e.headOid || '').slice(0, 7));

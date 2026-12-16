@@ -57,12 +57,12 @@ async function fetchBlobsGraphQL(owner, name, oid, paths, token) {
   if (!resp.ok) throw new Error("GitHub GraphQL HTTP " + resp.status);
   const json = await resp.json();
   const repoObj = json && json.data && json.data.repository;
-  const upserts = {};
+  const upserts = [];
   if (!repoObj) return upserts;
   paths.forEach((fp, i) => {
     const b = repoObj["f" + i];
     if (b && !b.isBinary && typeof b.text === "string" && (b.byteSize || 0) <= 600000) {
-      upserts[fp] = { content: b.text.replace(/\r\n/g, "\n"), sha: b.oid || "" };
+      upserts.push({ path: fp, content: b.text.replace(/\r\n/g, "\n"), sha: b.oid || "" });
     }
   });
   return upserts;
@@ -78,7 +78,7 @@ async function publishToFirebase(repoId, delta) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(delta)
   });
-  return resp.ok;
+  return { ok: resp.ok, status: resp.status };
 }
 
 function createHotCacheWebhook({ bridge }) {
@@ -122,7 +122,7 @@ function createHotCacheWebhook({ bridge }) {
       const deletes = Array.from(deletedSet).filter(p => !SKIP_PATH.test(p));
 
       const token = String(process.env.GH_TOKEN || process.env.GITHUB_TOKEN || "").trim();
-      let upserts = {};
+      let upserts = [];
       if (fetchPaths.length && token) {
         upserts = await fetchBlobsGraphQL(owner, name, headOid, fetchPaths, token);
       }
@@ -141,14 +141,15 @@ function createHotCacheWebhook({ bridge }) {
       if (br && typeof br.broadcast === "function") {
         br.broadcast("hotcache_delta", delta);
       }
-      const fbOk = await publishToFirebase(fullName, delta).catch(() => false);
+      const fbRes = await publishToFirebase(fullName, delta).catch(() => ({ ok: false, status: 0 }));
       return send(200, {
         ok: true,
         repo: fullName,
         headOid: headOid.slice(0, 7),
-        upserts: Object.keys(upserts).length,
+        upserts: upserts.length,
         deletes: deletes.length,
-        firebase: fbOk
+        firebase: fbRes.ok,
+        firebaseStatus: fbRes.status
       });
     } catch (err) {
       return send(500, { ok: false, error: String((err && err.message) || err) });
