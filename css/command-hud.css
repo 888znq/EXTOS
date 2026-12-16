@@ -149,12 +149,32 @@ body.cmd-hud-ready #apk-dock {
   background: var(--cmd-red);
 }
 
+/* Stage bar */
+#cmd-stage {
+  flex: 0 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  background: var(--cmd-navy);
+  color: #FFFFFF;
+  font: 800 10px/1 ui-monospace, Menlo, Consolas, monospace;
+  z-index: 70;
+}
+#cmd-stage span { opacity: 0.35; }
+#cmd-stage span.done { opacity: 1; color: #81C784; }
+#cmd-stage span.now  { opacity: 1; color: #64B5F6; }
+#cmd-stage span.warn { opacity: 1; color: #FFD54F; }
+#cmd-stage span.bad  { opacity: 1; color: #FF8A80; }
+
 /* Collapsible Log Drawer */
 #cmd-log-drawer {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: 38px;
+  bottom: 54px;
   height: 0;
   max-height: 42vh;
   background: var(--cmd-navy);

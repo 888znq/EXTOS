@@ -8,6 +8,7 @@
   var LS_ROLLBACK = 'split-view:cmd-rollback-stack:v1';
   var LS_ACTIVE_REPO = 'split-view:cmd-active-repo';
   var MAX_RETRIES = 3;
+  var LS_LOG = 'split-view:cmd-log';
 
   function istNow() {
     try {
@@ -144,12 +145,16 @@
   var listeners = [];
   var lastAiWin = null;
   var pendingPrimeRepo = '';
+  var stage = '', outcome = '', pulledRepo = '';
+  var primeSeq = 0, primeSent = false;
 
   try {
     var savedRepo = localStorage.getItem(LS_ACTIVE_REPO);
     if (savedRepo) activeRepo = savedRepo;
     var savedRb = JSON.parse(sessionStorage.getItem(LS_ROLLBACK) || '[]');
     if (Array.isArray(savedRb)) appliedCommits = savedRb;
+    var savedLog = JSON.parse(localStorage.getItem(LS_LOG) || '[]');
+    if (Array.isArray(savedLog)) logs = savedLog;
   } catch (e) {}
 
   function saveRollbackStack() {
@@ -166,6 +171,9 @@
       progressPct: progressPct,
       statusText: statusText,
       showReask: showReask,
+      stage: stage,
+      outcome: outcome,
+      pulledRepo: pulledRepo,
       rollbackCount: appliedCommits.length,
       lastCommit: appliedCommits.length ? appliedCommits[appliedCommits.length - 1] : null,
       logs: logs
@@ -189,6 +197,14 @@
     if (msg !== undefined) statusText = String(msg);
     if (typeof pct === 'number') progressPct = pct;
     window.__hubLoopActive = (next === 'PRIMING' || next === 'WEB_THINKING' || next === 'PATCHING' || next === 'RETRYING');
+    /* keeps the other patch engines off this run's replies */
+    window.__hubHoldUntil = Date.now() + (next === 'BUILDING' ? 1500000 : 15000);
+    if (next === 'PRIMING') { stage = 'PULL'; outcome = ''; }
+    else if (next === 'WEB_THINKING' || next === 'RETRYING') { stage = 'AI'; outcome = ''; }
+    else if (next === 'PATCHING') stage = /^COMMIT/.test(statusText) ? 'COMMIT' : 'CHECK';
+    else if (next === 'BUILDING') stage = 'BUILD';
+    else if (next === 'VERIFIED') { stage = 'LIVE'; outcome = 'FIXED'; }
+    else if (next === 'HALTED_NEEDS_USER') outcome = 'HALTED';
     emit();
   }
 
@@ -199,6 +215,7 @@
     }
     logs.push({ level: level, text: line, ts: Date.now() });
     if (logs.length > 400) logs.shift();
+    try { localStorage.setItem(LS_LOG, JSON.stringify(logs)); } catch (eLs) {}
     if (typeof window.devLog === 'function') window.devLog('CMD-' + level, line);
     emit();
   }
@@ -275,22 +292,41 @@
     return inputMode;
   }
 
-  function buildFirstContextPrompt(repoName) {
+  function buildFirstContextPrompt(repoName, paths) {
     return (
-      'Pull ' + repoName + ' from DEV_HUB and lock it as the active target repository for this chat. ' +
-      'Keep ' + repoName + ' context loaded for upcoming requests. ' +
-      'When I click Payload later, output strictly formatted delta patch blocks inside ONE fenced code block using ' +
-      '==== FILE: <path> ====, verbatim non-empty OLD anchor lines, ===SPLIT===, NEW lines, ===BLOCK=== (or ===DELETE===), ' +
-      'followed immediately after the closing fence by ===END_PATCH===. ' +
-      'Reply briefly to confirm ' + repoName + ' is pulled.'
+      'Active repository: ' + repoName + '. The app pulled it (' + paths.length + ' files):\n' +
+      paths.slice(0, 200).join('\n') + '\n' +
+      'Change requests will arrive with the file contents attached. Reply only: ' + repoName + ' ready.'
     );
+  }
+
+  async function pullRepo(repoName) {
+    var U = window.UniversalRepo;
+    if (!U) throw new Error('repo registry not loaded');
+    var find = function () {
+      return U.list().find(function (r) { return r.name.toLowerCase() === repoName.toLowerCase(); });
+    };
+    var rec = find();
+    if (!rec) { await U.syncRegistry(true); rec = find(); }
+    if (!rec) throw new Error(repoName + ' is not in the repo registry');
+    var paths = [];
+    /* syncRepo returns early (maybe empty) while another sync of this repo is running */
+    for (var t = 0; t < 10 && !paths.length; t++) {
+      if (t) await new Promise(function (r) { setTimeout(r, 2000); });
+      paths = Object.keys((await U.syncRepo(rec.id, false)) || {}).sort();
+    }
+    if (!paths.length) throw new Error('no files pulled for ' + repoName);
+    return { rec: rec, paths: paths };
   }
 
   function selectRepo(repoName, opts) {
     var clean = String(repoName || '').trim();
     if (!clean) return false;
     var shortName = clean.indexOf('/') >= 0 ? clean.split('/')[1] : clean;
+    if (state === 'BUILDING') addLog('WARN', 'Build watch for ' + activeRepo + ' cancelled: repo switched');
+    runId++;
     activeRepo = shortName;
+    pulledRepo = '';
     showReask = false;
     retryCount = 0;
     inputMode = 'write';
@@ -320,18 +356,24 @@
     }
 
     setState('PRIMING', 'Pulling ' + activeRepo, 25);
-    var sent = postToGemini({
-      sendToAI: buildFirstContextPrompt(activeRepo),
-      nuts: false,
-      hubWatch: true
+    var seq = ++primeSeq, repo = activeRepo;
+    primeSent = false;
+    pullRepo(repo).then(function (p) {
+      if (seq !== primeSeq || state !== 'PRIMING') return;
+      addLog('OK', 'PULL ' + repo + ': ' + p.paths.length + ' files');
+      primeSent = true;
+      lastProcessedSig = '';
+      if (postToGemini({ sendToAI: buildFirstContextPrompt(repo, p.paths), nuts: false, hubWatch: true })) {
+        pendingPrimeRepo = '';
+      } else {
+        primeSent = false;
+        pendingPrimeRepo = repo;
+        setState('PRIMING', 'Waiting for Gemini', 15);
+      }
+    }).catch(function (e) {
+      if (seq === primeSeq) halt('PULL: ' + String((e && e.message) || e));
     });
-    if (!sent) {
-      pendingPrimeRepo = activeRepo;
-      setState('PRIMING', 'Waiting for Gemini', 15);
-    } else {
-      pendingPrimeRepo = '';
-    }
-    return sent;
+    return true;
   }
 
   function onDraftPrompt(draftText) {
@@ -368,21 +410,21 @@
     lastProcessedSig = '';
     retryCount = 0;
     lastErrSig = '';
-    runId++;
+    var id = ++runId, repo = activeRepo;
     showReask = false;
-    setState('WEB_THINKING', 'Payload -> ' + activeRepo, 35);
-    addLog('INFO', 'Manual PAYLOAD -> ' + activeRepo, { chars: txt.length });
+    setState('WEB_THINKING', 'Payload -> ' + repo, 35);
 
-    var ok = postToGemini({
-      sendToAI: txt + '\n\n[Target Repo: ' + activeRepo + '. Output ONLY ONE fenced code block with ==== FILE: <path> ====, non-empty OLD anchor, ===SPLIT===, NEW, ===BLOCK===, and ===END_PATCH=== after the fence.]',
-      nuts: false,
-      hubWatch: true
+    pullRepo(repo).then(function (p) {
+      if (id !== runId || state !== 'WEB_THINKING') return;
+      var lo = txt.toLowerCase();
+      var named = p.paths.filter(function (f) { return lo.indexOf(f.toLowerCase()) >= 0; });
+      var msg = window.UniversalRepo.buildPrompt(p.rec.id, txt, named.length ? named : undefined);
+      addLog('INFO', 'PAYLOAD -> ' + repo, { chars: msg.length });
+      if (!postToGemini({ sendToAI: msg, nuts: false, hubWatch: true })) return halt('AI pane unreachable');
+      if (promptEl) promptEl.value = '';
+    }).catch(function (e) {
+      if (id === runId) halt('PAYLOAD: ' + String((e && e.message) || e));
     });
-    if (!ok) {
-      setState('HALTED_NEEDS_USER', 'Gemini pane unreachable', 100);
-      return false;
-    }
-    if (promptEl) promptEl.value = '';
     return true;
   }
 
@@ -393,10 +435,10 @@
     setState('HALTED_NEEDS_USER', 'HALTED: ' + String(reason).slice(0, 60), 100);
   }
 
-  async function watchDeploy(repo, sha) {
+  async function watchDeploy(repo, sha, paths) {
     var id = ++runId;
     setState('BUILDING', 'BUILD ' + String(sha).slice(0, 7), 85);
-    var r = await window.DevHubClient.confirmDeploy(repo, sha);
+    var r = await window.DevHubClient.confirmDeploy(repo, sha, paths);
     if (id !== runId) return;
     if (r.status === 'LIVE') {
       addLog('OK', 'LIVE ' + repo + ' @ ' + String(sha).slice(0, 7) + ' (FIXED)');
@@ -448,10 +490,11 @@
     lastProcessedSig = sig;
 
     if (state === 'PRIMING') {
+      if (!primeSent) return;
       inputMode = 'write';
-      addLog('OK', activeRepo + ' pulled into Gemini (WRITE mode ready)');
-      setState('VERIFIED', '', 100);
-      setTimeout(function () { if (state === 'VERIFIED') setState('IDLE', '', 0); }, 1500);
+      pulledRepo = activeRepo;
+      addLog('OK', activeRepo + ' confirmed by AI');
+      setState('IDLE', 'Pulled', 100);
       return;
     }
 
@@ -465,10 +508,11 @@
       }
       addLog('INFO', 'CHECK ' + parsed.files.length + ' file(s), ' + parsed.totalBlocks + ' block(s)');
       var hub = window.DevHubClient, repo = activeRepo;
-      var batch = await hub.dispatchBatch(repo, parsed.files);
+      var onCommit = function () { setState('PATCHING', 'COMMIT', 75); };
+      var batch = await hub.dispatchBatch(repo, parsed.files, onCommit);
       if (batch && !batch.ok && batch.error_code === 'GITHUB_409_CONFLICT') {
         addLog('WARN', '409 -> re-read and retry');
-        batch = await hub.dispatchBatch(repo, parsed.files);
+        batch = await hub.dispatchBatch(repo, parsed.files, onCommit);
       }
       var results = [];
       if (batch) {
@@ -513,7 +557,7 @@
       saveRollbackStack();
       showReask = false;
       if (!sha) return halt('NO_COMMIT_SHA: deploy cannot be confirmed');
-      watchDeploy(repo, sha).catch(function (err) { halt('BUILD_WATCH: ' + String((err && err.message) || err)); });
+      watchDeploy(repo, sha, parsed.files.map(function (f) { return f.path; })).catch(function (err) { halt('BUILD_WATCH: ' + String((err && err.message) || err)); });
     } catch (err) {
       halt('EXCEPTION: ' + String((err && err.message) || err));
     } finally {
@@ -537,9 +581,7 @@
     if (!window.__hubLoopActive) return;
 
     if (typeof d.aiError === 'string' && d.aiError) {
-      inputMode = 'write';
-      addLog('ERR', 'Gemini error: ' + d.aiError);
-      setState('HALTED_NEEDS_USER', d.aiError.slice(0, 70), 100);
+      halt('AI: ' + d.aiError);
       return;
     }
 
@@ -595,6 +637,9 @@
       saveRollbackStack();
       addLog('OK', 'ROLLED BACK ' + item.path);
       setState('VERIFIED', '', 100);
+      outcome = 'ROLLED BACK';
+      stage = '';
+      emit();
       schedulePreviewRefresh(item.shortRepo || activeRepo);
       return true;
     }
@@ -604,7 +649,7 @@
     return false;
   }
 
-  function clearLogs() { logs = []; emit(); }
+  function clearLogs() { logs = []; try { localStorage.removeItem(LS_LOG); } catch (e) {} emit(); }
 
   window.addEventListener('message', handleWindowMessage);
   setTimeout(pingGeminiPanes, 1200);

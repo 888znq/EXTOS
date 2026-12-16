@@ -922,6 +922,7 @@
   window.addEventListener('message', async function (e) {
     var d = e.data;
     if (!d || typeof d !== 'object') return;
+    if (window.__hubLoopActive === true || Date.now() < (window.__hubHoldUntil || 0)) return;
 
     var activeLoopRepo = window.__apkLoopRepo || '';
     var hasApkTarget = !!(activeLoopRepo || (state.isApkMode && state.activeRepo && APK_REPOS[state.activeRepo]));

@@ -44,6 +44,7 @@
       var rec = window.UniversalRepo.resolveTarget('888znq/' + nm);
       if (rec && rec.url && rec.kind !== 'extos') return rec.url;
     }
+    if (/-apk$/i.test(nm)) return 'https://github.com/888znq/' + nm + '/releases/tag/latest';
     return KNOWN_URLS[up] || '';
   }
 
@@ -131,8 +132,24 @@
     }
   }
 
+  var STAGES = ['PULL', 'AI', 'CHECK', 'COMMIT', 'BUILD', 'LIVE'];
+
+  function paintStages(s) {
+    var at = STAGES.indexOf(s.stage);
+    var halted = s.state === 'HALTED_NEEDS_USER', retry = s.state === 'RETRYING';
+    var finished = s.state === 'VERIFIED' || (s.state === 'IDLE' && !!s.pulledRepo);
+    ui.stageBar.textContent = '';
+    STAGES.forEach(function (name, i) {
+      var cls = i < at ? 'done' : i > at ? '' : halted ? 'bad' : retry ? 'warn' : finished ? 'done' : 'now';
+      ui.stageBar.appendChild(el('span', '', cls, (i ? '> ' : '') + name));
+    });
+    var note = halted ? s.statusText : retry ? 'RETRY ' + s.retryCount + '/' + s.maxRetries : s.outcome;
+    if (note) ui.stageBar.appendChild(el('span', '', halted ? 'bad' : retry ? 'warn' : 'done', note));
+  }
+
   function renderState(s) {
     if (!ui.dock || !s) return;
+    paintStages(s);
     ui.dock.setAttribute('data-state', s.state);
     ui.progressFill.style.width = Math.max(0, Math.min(100, s.progressPct || 0)) + '%';
 
@@ -265,6 +282,8 @@
 
     [pTrack, ui.repoSel, ui.promptInput, ui.modeToggleBtn, ui.payloadBtn, ui.logsBtn]
       .forEach(function (n) { ui.dock.appendChild(n); });
+    ui.stageBar = el('div', 'cmd-stage');
+    frame.appendChild(ui.stageBar);
     frame.appendChild(ui.dock);
 
     document.body.classList.add('cmd-hud-ready');
@@ -348,7 +367,7 @@
       var repo = ev && ev.detail ? ev.detail.repo : '';
       var url = previewUrlForRepo(repo);
       if (!url) return;
-      var delayMs = /github\.io/i.test(url) ? 20000 : 35000;
+      var delayMs = 3000; /* fired only after the deploy is confirmed */
       if (window.PatchOrchestrator) {
         window.PatchOrchestrator.addLog('INFO', 'Left preview auto-refresh in ' + Math.round(delayMs / 1000) + 's (' + repo + ')');
       }

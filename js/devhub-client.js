@@ -645,17 +645,20 @@
   }
 
   // Resolves LIVE only when GitHub reports a finished deploy for this exact commit
-  async function confirmDeploy(repo, sha) {
+  async function confirmDeploy(repo, sha, paths) {
     var meta = resolveRepoMeta(repo), base = '/repos/' + meta.id, start = Date.now(), lastErr = '';
+    if (meta.kind === 'render') return confirmServed(meta, sha, paths);
+    var limit = meta.kind === 'apk' ? 1500000 : 480000;
     var needsDeploy = meta.kind === 'render' || meta.kind === 'extos';
     if (!getGhToken()) return { status: 'UNCONFIRMED', detail: 'no GitHub token in this app' };
-    while (Date.now() - start < 480000) {
+    while (Date.now() - start < limit) {
       await new Promise(function (r) { setTimeout(r, 10000); });
       var cr = await ghApi(base + '/commits/' + sha + '/check-runs', 'GET');
       var st = await ghApi(base + '/commits/' + sha + '/status', 'GET');
       var dp = await ghApi(base + '/deployments?sha=' + sha, 'GET');
       if (!cr.ok || !st.ok || !dp.ok) { lastErr = cr.error || st.error || dp.error; continue; }
-      var runs = cr.data.check_runs || [], states = (st.data.statuses || []).map(function (s) { return s.state; });
+      /* 'sync' is the Drive backup job, not the build */
+      var runs = (cr.data.check_runs || []).filter(function (x) { return x.name !== 'sync'; }), states = (st.data.statuses || []).map(function (s) { return s.state; });
       for (var i = 0; i < dp.data.length; i++) {
         var ds = await ghApi(base + '/deployments/' + dp.data[i].id + '/statuses?per_page=1', 'GET');
         states.push(ds.ok && ds.data[0] ? ds.data[0].state : 'pending');
@@ -670,6 +673,35 @@
       if (!seen && !runs.length && Date.now() - start > 180000) break;
     }
     return { status: 'UNCONFIRMED', detail: lastErr || 'GitHub shows no finished deploy; check the host dashboard' };
+  }
+
+  // Render reports no GitHub deployment: LIVE = the site serves exactly what was committed under public/
+  async function confirmServed(meta, sha, paths) {
+    var served = (paths || []).filter(function (p) { return /^public\//.test(p) && p !== 'public/dev.html'; });
+    if (!meta.url || !served.length) return { status: 'UNCONFIRMED', detail: 'no served file to compare for ' + meta.name };
+    if (!getGhToken()) return { status: 'UNCONFIRMED', detail: 'no GitHub token in this app' };
+    var site = meta.url.replace(/\/+$/, ''), want = {}, start = Date.now(), lastErr = '';
+    var norm = function (t) { return String(t).replace(/\r\n/g, '\n'); };
+    while (Date.now() - start < 480000) {
+      await new Promise(function (r) { setTimeout(r, 10000); });
+      var same = 0;
+      for (var i = 0; i < served.length; i++) {
+        var p = served[i];
+        if (want[p] === undefined) {
+          var c = await ghApi('/repos/' + meta.id + '/contents/' + p.split('/').map(encodeURIComponent).join('/') + '?ref=' + sha, 'GET');
+          if (!c.ok) { lastErr = c.error; break; }
+          want[p] = norm(b64ToUtf8(c.data.content || ''));
+        }
+        try {
+          var r = await fetch(site + '/' + p.slice(7) + '?_cb=' + Date.now(), { cache: 'no-store' });
+          if (!r.ok) { lastErr = 'HTTP ' + r.status + ' for ' + p; break; }
+          if (norm(await r.text()) !== want[p]) { lastErr = p + ' on the site is still the old version'; break; }
+          same++;
+        } catch (e) { lastErr = 'site unreachable: ' + String((e && e.message) || e); break; }
+      }
+      if (same === served.length) return { status: 'LIVE', detail: '' };
+    }
+    return { status: 'UNCONFIRMED', detail: lastErr };
   }
 
   // Atomic preflight: validates ALL files in a multi-file patch before committing file 1
@@ -740,7 +772,7 @@
   }
 
   // Atomic single-commit multi-file push in direct GitHub mode
-  async function dispatchBatchDirectGitHub(repo, files) {
+  async function dispatchBatchDirectGitHub(repo, files, onCommit) {
     var meta = resolveRepoMeta(repo);
     var branch = meta.branch || 'main';
     var ref = await ghApi('/repos/' + meta.id + '/git/ref/heads/' + encodeURIComponent(branch), 'GET');
@@ -791,6 +823,7 @@
       };
     }
 
+    if (onCommit) onCommit();
     var treeEntries = prepared.map(function (p) {
       if (p.isDelete) return { path: p.path, mode: '100644', type: 'blob', sha: null };
       return { path: p.path, mode: '100644', type: 'blob', content: p.nextText };
@@ -856,9 +889,9 @@
     return { ok: true, httpStatus: 200, commit_sha: newCommit.data.sha, cmd_id: cmdId, results: results };
   }
 
-  async function dispatchBatch(repo, files) {
+  async function dispatchBatch(repo, files, onCommit) {
     if (!isHubReady() || getGhToken()) {
-      return await dispatchBatchDirectGitHub(repo, files);
+      return await dispatchBatchDirectGitHub(repo, files, onCommit);
     }
     // Hub mode uses per-file enqueue after atomic preflight (handled by PatchOrchestrator)
     return null;

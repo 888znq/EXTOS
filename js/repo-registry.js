@@ -2543,6 +2543,7 @@
       return runLoop(rec ? rec.id : '888znq/EXTOS', promptText);
     },
     runLoop: runLoop,
+    buildPrompt: buildPrompt,
     applyAndPush: applyAndPush,
     refreshUi: refreshAllTargetSelects
   };
