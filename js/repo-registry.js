@@ -1,5 +1,5 @@
 // js/repo-registry.js - Universal Multi-Repo Registry, IndexedDB Cache, HTML/JS Guard,
-// Unified AI Patch Loop, and GitHub Pages / Render Auto-Reload for EXT OS.
+// Unified AI Patch Loop (Loop-Safe), and GitHub Pages / Render / APK Post-Push Verifier for EXT OS.
 (function () {
   'use strict';
 
@@ -43,6 +43,7 @@
     instruction: '',
     tries: 0,
     lastReplySig: '',
+    lastErrSig: '',
     busy: false,
     tagRounds: 0
   };
@@ -70,6 +71,23 @@
       if (typeof window.visibleKeys === 'function') return window.visibleKeys();
     } catch (e) {}
     return Object.keys(getPanesMap());
+  }
+
+  function isBlockedByOtherEngine() {
+    if (window.__hubLoopActive === true) return true;
+    if (window.__hubHoldUntil && Date.now() < window.__hubHoldUntil) return true;
+    if (window.__apkLoopRepo) return true;
+    if (window.__botNutsActive === true) return true;
+    return false;
+  }
+
+  function markHandledGlobally(sig) {
+    window.__extosLastHandledPatchSig = sig;
+    window.__extosLastHandledPatchAt = Date.now();
+  }
+
+  function wasHandledRecently(sig) {
+    return !!(sig && window.__extosLastHandledPatchSig === sig && (Date.now() - (window.__extosLastHandledPatchAt || 0) < 15000));
   }
 
   function fbBase() {
@@ -182,7 +200,8 @@
     if (!raw || !raw.name) return null;
     var owner = (raw.owner && raw.owner.login) || GH_OWNER;
     var name = String(raw.name);
-    if (EXCLUDED_REPOS[name.toLowerCase()]) return null;
+    var lo = name.toLowerCase();
+    if (EXCLUDED_REPOS[lo]) return null;
     var full = owner + '/' + name;
     var ov = overrides[full] || {};
     var up = name.toUpperCase();
@@ -199,7 +218,7 @@
     } else if (up === 'FFTBOT') {
       kind = 'render';
       url = home || 'https://fftbot-ofa6.onrender.com';
-    } else if (APK_REPOS[name.toLowerCase()]) {
+    } else if (APK_REPOS[lo] || /(?:^|[-_])apk$/i.test(lo)) {
       kind = 'apk';
       url = '';
     } else if (home && /onrender\.com/i.test(home)) {
@@ -220,7 +239,7 @@
       name: name,
       branch: ov.branch || raw.default_branch || prev.branch || 'main',
       kind: kind,
-      url: url || prev.url || '',
+      url: kind === 'apk' ? '' : (url || prev.url || ''),
       private: !!raw.private,
       hasPages: !!raw.has_pages,
       hasContextApi: prev.hasContextApi === true || up === 'EXTOS' || up === 'DRVBOT',
@@ -447,7 +466,10 @@
     if (k === '888znq/EXTOS' || k === 'EXTOS') return registry['888znq/EXTOS'];
     if (k && registry[k]) return registry[k];
     if (k) {
-      var byName = listRepos().find(function (r) { return r.name.toLowerCase() === k.toLowerCase(); });
+      var kShort = k.indexOf('/') >= 0 ? k.split('/')[1] : k;
+      var byName = listRepos().find(function (r) {
+        return r.id.toLowerCase() === k.toLowerCase() || r.name.toLowerCase() === kShort.toLowerCase();
+      });
       if (byName) return byName;
     }
     if (selectedId && selectedId !== '__auto__' && registry[selectedId]) return registry[selectedId];
@@ -455,7 +477,7 @@
   }
 
   function openRepoInPane(rec) {
-    if (!rec || !rec.url || rec.kind === 'extos') return false;
+    if (!rec || !rec.url || rec.kind === 'extos' || rec.kind === 'apk') return false;
     var aiRe = /^https:\/\/(?:gemini\.google\.com|chatgpt\.com|claude\.ai|aistudio\.google\.com|chat\.deepseek\.com|grok\.com)\b/i;
     var ps = getPanesMap();
     var vis = getVisiblePaneKeys();
@@ -468,7 +490,6 @@
       return aiRe.test(src);
     }
 
-    // If a visible pane is already showing this repo, just focus it
     for (var i = 0; i < vis.length; i++) {
       var k0 = vis[i];
       var p0 = ps[k0];
@@ -481,7 +502,6 @@
       }
     }
 
-    // Pick focused non-AI pane, else first visible non-AI pane
     var targetKey = (fk && vis.indexOf(fk) >= 0 && !isAiPane(fk)) ? fk : '';
     if (!targetKey) {
       for (var j = 0; j < vis.length; j++) {
@@ -506,7 +526,6 @@
     var targetPane = ps[targetKey];
     var targetUrl = rec.kind === 'gh-pages' ? (rec.url.replace(/\/+$/, '') + '/') : rec.url;
 
-    // Prefer native loadSite() if this repo exists in state.sites so chrome + navUrl stay synced
     var matchedSite = null;
     try {
       if (typeof state !== 'undefined' && state && Array.isArray(state.sites)) {
@@ -719,7 +738,9 @@
     }, o.headers || {});
     var res = await fetch('https://api.github.com' + apiPath, Object.assign({}, o, { headers: headers, cache: 'no-store' }));
     var data = null;
-    try { data = await res.json(); } catch (e) {}
+    if (res.status !== 204) {
+      try { data = await res.json(); } catch (e) {}
+    }
     if (!res.ok) throw new Error((data && data.message) ? ('GitHub ' + res.status + ': ' + data.message) : ('GitHub HTTP ' + res.status));
     return data;
   }
@@ -1005,13 +1026,22 @@
     var splitRe = /^[ \t]*={3,}\s*SPLIT\s*={3,}[ \t]*\n?/im;
     var srRe = /^[ \t]*<{5,}\s*SEARCH[^\n]*\n([\s\S]*?)\n[ \t]*={5,}[ \t]*\n([\s\S]*?)\n[ \t]*>{5,}\s*REPLACE[^\n]*(?:\n|$)/gm;
     var out = [];
+    var lastPath = '';
     for (var i = 0; i < units.length; i++) {
       var b = units[i];
       var fm = fileRe.exec(b);
-      if (!fm) continue;
-      var fp = cleanPatchPath(fm[1]);
+      var fp = '', rest = '';
+      if (fm) {
+        fp = cleanPatchPath(fm[1]);
+        rest = b.slice(fm.index + fm[0].length);
+        lastPath = fp;
+      } else if (lastPath) {
+        fp = lastPath;
+        rest = b;
+      } else {
+        continue;
+      }
       if (!fp) continue;
-      var rest = b.slice(fm.index + fm[0].length);
       var sm = splitRe.exec(rest);
       if (sm) {
         out.push({
@@ -1137,7 +1167,7 @@
   }
 
   function reloadPanesForRepo(rec) {
-    if (!rec || !rec.url) return;
+    if (!rec || !rec.url || rec.kind === 'apk') return;
     try {
       var ps = getPanesMap();
       var keys = getVisiblePaneKeys();
@@ -1158,26 +1188,141 @@
   }
 
   async function watchPagesBuildAndReload(rec, pushedSha) {
+    if (!rec || rec.kind === 'apk') return;
     var start = Date.now();
     var timer = setInterval(async function () {
       if (Date.now() - start > 100000) { clearInterval(timer); reloadPanesForRepo(rec); return; }
       try {
         var b = await ghFetch('/repos/' + rec.id + '/pages/builds/latest');
-        if (b && b.commit === pushedSha && b.status === 'built') {
+        if (b && (!pushedSha || b.commit === pushedSha) && b.status === 'built') {
           clearInterval(timer);
-          flash(rec.name, 'GitHub Pages LIVE (' + pushedSha.slice(0, 7) + ') - reloading pane', 'ok', 3200);
+          flash(rec.name, 'GitHub Pages LIVE' + (pushedSha ? ' (' + pushedSha.slice(0, 7) + ')' : '') + ' - reloading pane', 'ok', 3200);
           reloadPanesForRepo(rec);
-        } else if (b && b.commit === pushedSha && b.status === 'errored') {
+        } else if (b && (!pushedSha || b.commit === pushedSha) && b.status === 'errored') {
           clearInterval(timer);
           flash(rec.name, 'GitHub Pages build errored - check Actions/Pages', 'err', 4500);
         }
       } catch (e) {
-        if (/403|404/.test(String(e && e.message))) {
+        if (/403|404|Missing GitHub token/.test(String(e && e.message))) {
           clearInterval(timer);
           setTimeout(function () { reloadPanesForRepo(rec); }, 20000);
         }
       }
     }, 4500);
+  }
+
+  async function readRenderBootSig(baseUrl) {
+    if (!baseUrl) return null;
+    try {
+      var ctl = new AbortController();
+      var tm = setTimeout(function () { ctl.abort(); }, 6000);
+      var r = await fetch(baseUrl.replace(/\/+$/, '') + '/telemetry/snapshot', { cache: 'no-store', signal: ctl.signal });
+      clearTimeout(tm);
+      if (!r.ok) return null;
+      var j = await r.json();
+      if (!j || typeof j !== 'object') return null;
+      return String((j.state && j.state.boot_id) || j.boot || '');
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function watchRenderDeployAndReload(rec, pushedSha) {
+    if (!rec || !rec.url || rec.kind === 'apk') return;
+    var baselineBoot = await readRenderBootSig(rec.url);
+    if (baselineBoot === null) {
+      // Snapshot endpoint unreachable/CORS-blocked — fall back to a 25s reload
+      setTimeout(function () { reloadPanesForRepo(rec); }, 25000);
+      return;
+    }
+    var start = Date.now();
+    var iv = setInterval(async function () {
+      if (Date.now() - start > 150000) {
+        clearInterval(iv);
+        flash(rec.name, 'Render deploy window elapsed - reloading pane', 'info', 2600);
+        reloadPanesForRepo(rec);
+        return;
+      }
+      var curBoot = await readRenderBootSig(rec.url);
+      if (curBoot && baselineBoot && curBoot !== baselineBoot) {
+        clearInterval(iv);
+        flash(rec.name, 'Render LIVE (boot ' + curBoot.slice(0, 10) + ') - reloading pane', 'ok', 3200);
+        reloadPanesForRepo(rec);
+      }
+    }, 10000);
+  }
+
+  // Unified post-push verifier for all 3 workspace repo types (Pages, Render bots, APK repos)
+  function postPushVerify(repoOrId, pushedSha) {
+    var rec = (typeof repoOrId === 'object' && repoOrId && repoOrId.id)
+      ? repoOrId
+      : resolveTarget(repoOrId);
+    if (!rec) return;
+
+    if (rec.kind === 'apk') {
+      // APK repos need no preview pane — use ADB when armed, else trigger/track GitHub APK builder
+      var adbArmed = !!(window.ApkBridge && typeof window.ApkBridge.isArmed === 'function' && window.ApkBridge.isArmed(rec.name));
+      if (adbArmed && typeof window.ApkBridge.runBaseline === 'function') {
+        flash(rec.name, 'ADB armed -> syncing & installing APK on device...', 'info', 3000);
+        window.ApkBridge.runBaseline(rec.name, { build: true, variant: 'debug', install: true });
+      } else if (window.ApkBridge && typeof window.ApkBridge.triggerCloudBuild === 'function') {
+        window.ApkBridge.triggerCloudBuild(rec.name, pushedSha || '', false);
+      } else if (window.DevHubClient && typeof window.DevHubClient.triggerApkCloudBuild === 'function') {
+        window.DevHubClient.triggerApkCloudBuild(rec.name, pushedSha || '', function (lvl, m) {
+          flash(rec.name, m, lvl === 'ERR' ? 'err' : (lvl === 'OK' ? 'ok' : 'info'), 3200);
+        });
+      }
+      return;
+    }
+
+    if (rec.kind === 'gh-pages') {
+      watchPagesBuildAndReload(rec, pushedSha || '');
+      return;
+    }
+
+    if (rec.kind === 'render' && rec.url) {
+      watchRenderDeployAndReload(rec, pushedSha || '');
+      return;
+    }
+
+    if (rec.kind === 'web' && rec.url) {
+      setTimeout(function () { reloadPanesForRepo(rec); }, 10000);
+    }
+  }
+
+  function stagePatchBlocks(ws, blocks) {
+    var staged = {};
+    var beforeMap = {};
+    for (var i = 0; i < blocks.length; i++) {
+      var b = Object.assign({}, blocks[i]);
+      if (!b.path || b.path.indexOf('..') >= 0 || PROTECTED_RE.test(b.path)) {
+        throw new Error('Protected or invalid path: ' + b.path);
+      }
+      if (!(b.path in staged) && !(b.path in ws) && b.oldStr.trim()) {
+        var _allWs = Object.keys(ws);
+        var _low = b.path.toLowerCase();
+        var _ci = _allWs.filter(function (k) { return k.toLowerCase() === _low; });
+        if (_ci.length === 1) {
+          b.path = _ci[0];
+        } else {
+          var _suf = _allWs.filter(function (k) { return k.toLowerCase().endsWith('/' + _low); });
+          if (_suf.length === 1) b.path = _suf[0];
+        }
+      }
+      var cur = (b.path in staged) ? staged[b.path] : (ws[b.path] || '');
+      if (!(b.path in beforeMap)) beforeMap[b.path] = (b.path in ws) ? ws[b.path] : null;
+      if (!b.oldStr.trim()) {
+        if (b.newStr.trim() === TOK_DELETE) staged[b.path] = null;
+        else staged[b.path] = b.newStr.replace(/\s+$/, '') + '\n';
+      } else {
+        staged[b.path] = replaceUnique(cur, b.oldStr, b.newStr, b.path);
+      }
+    }
+    return { staged: staged, beforeMap: beforeMap };
+  }
+
+  function isNonPatchFatalError(errMsg) {
+    return /Missing GitHub token|GitHub (?:401|403|404|429|5\d\d)|Protected or invalid path|Failed to fetch|NetworkError/i.test(String(errMsg || ''));
   }
 
   async function applyAndPush(repoId, replyText) {
@@ -1192,37 +1337,33 @@
       if (!blocks.length) throw new Error('No valid ===SPLIT=== patch blocks found.');
       flash(rec.name, 'Validating ' + blocks.length + ' patch block(s)...', 'warn', 6000);
 
-      for (var i = 0; i < blocks.length; i++) {
-        var b = blocks[i];
-        if (!b.path || b.path.indexOf('..') >= 0 || PROTECTED_RE.test(b.path)) {
-          throw new Error('Protected or invalid path: ' + b.path);
-        }
-        if (!(b.path in staged) && !(b.path in ws) && b.oldStr.trim()) {
-          var _allWs = Object.keys(ws);
-          var _low = b.path.toLowerCase();
-          var _ci = _allWs.filter(function (k) { return k.toLowerCase() === _low; });
-          if (_ci.length === 1) {
-            b.path = _ci[0];
-          } else {
-            var _suf = _allWs.filter(function (k) { return k.toLowerCase().endsWith('/' + _low); });
-            if (_suf.length === 1) b.path = _suf[0];
-          }
-        }
-        var cur = (b.path in staged) ? staged[b.path] : (ws[b.path] || '');
-        if (!(b.path in beforeMap)) beforeMap[b.path] = (b.path in ws) ? ws[b.path] : null;
-        if (!b.oldStr.trim()) {
-          if (b.newStr.trim() === TOK_DELETE) staged[b.path] = null;
-          else staged[b.path] = b.newStr.replace(/\s+$/, '') + '\n';
+      var stageRes;
+      try {
+        stageRes = stagePatchBlocks(ws, blocks);
+      } catch (stageErr) {
+        var sMsg = String((stageErr && stageErr.message) || stageErr);
+        // Stale IndexedDB cache guard: sync live GitHub HEAD once and re-validate before failing
+        if (/Chunk not found|Ambiguous match/i.test(sMsg)) {
+          flash(rec.name, 'Refreshing latest GitHub files before retry...', 'info', 2600);
+          ws = await syncRepo(rec.id, false);
+          stageRes = stagePatchBlocks(ws, blocks);
         } else {
-          staged[b.path] = replaceUnique(cur, b.oldStr, b.newStr, b.path);
+          throw stageErr;
         }
       }
+
+      staged = stageRes.staged;
+      beforeMap = stageRes.beforeMap;
 
       var changedPaths = Object.keys(staged).filter(function (fp) {
         return staged[fp] !== ((fp in ws) ? ws[fp] : null);
       });
       if (!changedPaths.length) {
         flash(rec.name, 'Patch changed nothing (NEW equals OLD)', 'warn', 2600);
+        loopState.repoId = '';
+        window.__uniLoopRepo = '';
+        loopState.tries = 0;
+        loopState.lastErrSig = '';
         return false;
       }
 
@@ -1278,20 +1419,28 @@
       await pushUndoSnapshot(rec.id, msg, beforeMap, afterMap);
       ulog('PUSH', msg + ' | ' + commit.sha);
 
-      var note = rec.kind === 'gh-pages' ? 'Waiting for Pages build...' : (rec.kind === 'render' ? 'Render deploying...' : 'Pushed');
+      var note = rec.kind === 'gh-pages'
+        ? 'Waiting for Pages build...'
+        : (rec.kind === 'render'
+          ? 'Watching Render deploy...'
+          : (rec.kind === 'apk' ? 'Triggering APK builder...' : 'Pushed'));
       flash(rec.name, 'Pushed ' + changedPaths.join(', ') + ' (' + commit.sha.slice(0, 7) + ') - ' + note, 'ok', 4200);
 
-      if (rec.kind === 'gh-pages') watchPagesBuildAndReload(rec, commit.sha);
-      else if (rec.kind === 'render' && rec.url) setTimeout(function () { reloadPanesForRepo(rec); }, 18000);
+      postPushVerify(rec, commit.sha);
 
       loopState.repoId = '';
       window.__uniLoopRepo = '';
       loopState.tries = 0;
+      loopState.lastErrSig = '';
       return true;
     } catch (e) {
       var errMsg = String((e && e.message) || e);
+      var errSig = rec.id + '|' + errMsg.slice(0, 140);
+      var repeated = !!(loopState.lastErrSig && loopState.lastErrSig === errSig);
+      loopState.lastErrSig = errSig;
       ulog('ERROR', 'Universal patch failed (' + rec.id + '): ' + errMsg);
-      if (loopState.tries < 3 && window.__uniLoopRepo === rec.id) {
+
+      if (!isNonPatchFatalError(errMsg) && !repeated && loopState.tries < 3 && window.__uniLoopRepo === rec.id) {
         loopState.tries++;
         loopState.lastReplySig = '';
         flash(rec.name, 'Patch failed (' + errMsg.slice(0, 60) + ') - retry ' + loopState.tries + '/3', 'err', 3800);
@@ -1301,8 +1450,11 @@
       } else {
         loopState.repoId = '';
         window.__uniLoopRepo = '';
-        flash(rec.name, 'Patch rejected: ' + errMsg.slice(0, 90), 'err', 4800);
-        if (typeof window.devErrPopup === 'function') window.devErrPopup('PATCH REJECTED (' + rec.name + ')', errMsg);
+        loopState.tries = 0;
+        loopState.lastErrSig = '';
+        var stopNote = repeated ? ' (halted: repeating error)' : '';
+        flash(rec.name, 'Patch rejected: ' + errMsg.slice(0, 90) + stopNote, 'err', 4800);
+        if (typeof window.devErrPopup === 'function') window.devErrPopup('PATCH REJECTED (' + rec.name + ')', errMsg + stopNote);
       }
       return false;
     } finally {
@@ -1362,8 +1514,7 @@
       if (window.ApkBridge && typeof window.ApkBridge.runLoop === 'function') {
         return window.ApkBridge.runLoop(rec.name, promptText || '');
       }
-      toast('\u26A0 APK Bridge not loaded', 3500);
-      return false;
+      toast('\u26A0 APK Bridge not loaded — continuing via GitHub APK builder', 3000);
     }
     if (loopState.busy) { toast('\u23F3 Patch already running...', 2000); return false; }
     var q = String(promptText || promptsByRepo[rec.id] || '').trim();
@@ -1391,6 +1542,7 @@
     loopState.tries = 0;
     loopState.tagRounds = 0;
     loopState.lastReplySig = '';
+    loopState.lastErrSig = '';
     window.__uniLoopRepo = rec.id;
 
     flash(rec.name, 'Sending ' + picked.length + ' file(s) -> Gemini...', 'warn', 2400);
@@ -1419,16 +1571,16 @@
     return codes.length ? codes.join('\n' + TOK_BLOCK + '\n') : reply;
   }
 
-/* EXTOS_CMD_CENTER_V1_GUARD */
-function processUniReply(d, fromDebounce) {
-  if (!d || typeof d !== 'object' || loopState.busy) return;
-  if (window.__hubLoopActive === true || window.__apkLoopRepo || window.__botNutsActive === true) return;
+  /* EXTOS_CMD_CENTER_V2_GUARD */
+  function processUniReply(d, fromDebounce) {
+    if (!d || typeof d !== 'object' || loopState.busy) return;
+    if (isBlockedByOtherEngine()) return;
 
     var activeRepoId = window.__uniLoopRepo || '';
     var fallbackRec = null;
     if (!activeRepoId) {
       var cand = resolveTarget(selectedId);
-      var apkCloudOk = !!(cand && cand.kind === 'apk' && window.ApkBridge && typeof window.ApkBridge.isCloudMode === 'function' && window.ApkBridge.isCloudMode());
+      var apkCloudOk = !!(cand && cand.kind === 'apk' && (!window.ApkBridge || (typeof window.ApkBridge.isCloudMode === 'function' && window.ApkBridge.isCloudMode())));
       if (cand && cand.kind !== 'extos' && (cand.kind !== 'apk' || apkCloudOk)) fallbackRec = cand;
     }
     var repoId = activeRepoId || (fallbackRec ? fallbackRec.id : '');
@@ -1438,13 +1590,15 @@ function processUniReply(d, fromDebounce) {
     var patchSrc = extractUniPatchSrc(d);
     var parsed = parsePatch(patchSrc);
     if (parsed.length) {
-      var sig = patchSrc.length + ':' + patchSrc.slice(0, 60) + ':' + patchSrc.slice(-60);
-      if (sig === loopState.lastReplySig) return;
+      var sig = patchSrc.length + ':' + patchSrc.slice(0, 80) + ':' + patchSrc.slice(-80);
+      if (sig === loopState.lastReplySig || wasHandledRecently(sig)) return;
       loopState.lastReplySig = sig;
+      markHandledGlobally(sig);
       loopState.repoId = repoId;
       window.__uniLoopRepo = repoId;
       if (!activeRepoId) {
         loopState.tries = 0;
+        loopState.lastErrSig = '';
         flash(rec.name, 'Auto-injecting ' + parsed.length + ' patch block(s)...', 'info', 2400);
       }
       applyAndPush(repoId, patchSrc);
@@ -1485,11 +1639,14 @@ function processUniReply(d, fromDebounce) {
     }
   }
 
-/* EXTOS_CMD_CENTER_V1_MSG_GUARD */
-window.addEventListener('message', function (e) {
-  var d = e.data;
-  if (!d || typeof d !== 'object') return;
-  if (window.__hubLoopActive === true || window.__apkLoopRepo || window.__botNutsActive === true) return;
+  /* EXTOS_CMD_CENTER_V2_MSG_GUARD */
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (isBlockedByOtherEngine()) {
+      clearUniAutoTimer();
+      return;
+    }
 
     var activeRepoId = window.__uniLoopRepo || '';
     if (activeRepoId && typeof d.aiError === 'string' && d.aiError) {
@@ -1515,7 +1672,7 @@ window.addEventListener('message', function (e) {
     }
 
     var cand = activeRepoId ? registry[activeRepoId] : resolveTarget(selectedId);
-    var apkCloudStreamOk = !!(cand && cand.kind === 'apk' && (activeRepoId || (window.ApkBridge && typeof window.ApkBridge.isCloudMode === 'function' && window.ApkBridge.isCloudMode())));
+    var apkCloudStreamOk = !!(cand && cand.kind === 'apk' && (activeRepoId || !window.ApkBridge || (typeof window.ApkBridge.isCloudMode === 'function' && window.ApkBridge.isCloudMode())));
     if (!cand || cand.kind === 'extos' || (cand.kind === 'apk' && !apkCloudStreamOk)) return;
     var patchSrc = extractUniPatchSrc(d);
     if (parsePatch(patchSrc).length) {
@@ -2365,6 +2522,11 @@ window.addEventListener('message', function (e) {
     syncRegistry: syncRegistry,
     syncRepo: syncRepo,
     getRepoAtlas: getRepoAtlas,
+    validateFile: validateFile,
+    reloadPanesForRepo: reloadPanesForRepo,
+    watchPagesBuildAndReload: watchPagesBuildAndReload,
+    watchRenderDeployAndReload: watchRenderDeployAndReload,
+    postPushVerify: postPushVerify,
     setRenderUrl: function (repoId, url) { return saveOverrideToFirebase(repoId, { renderUrl: url }); },
     setPrompt: function (repoId, text) {
       var rec = resolveTarget(repoId);
