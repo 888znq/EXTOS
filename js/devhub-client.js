@@ -291,13 +291,15 @@
             var mapped = j.repos.map(function (r) {
               var nm = String(r.repo_id || r.repo || r.name || '').trim();
               var ow = String(r.owner || GH_OWNER).trim() || GH_OWNER;
+              var link = String(r.render_url || r.url || '');
+              if (!/^https?:\/\//i.test(link)) link = ''; /* DEV_HUB can send a Drive folder ID here */
               var rec = {
                 id: ow + '/' + nm,
                 name: nm,
                 owner: ow,
                 branch: r.branch || 'main',
-                url: r.render_url || r.url || '',
-                kind: inferKind(nm, r.kind, r.render_url || r.url || '', r.has_pages || r.hasPages)
+                url: link,
+                kind: inferKind(nm, r.kind, link, r.has_pages || r.hasPages)
               };
               rememberRepoMeta(rec);
               return rec;

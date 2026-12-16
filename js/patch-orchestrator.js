@@ -508,6 +508,16 @@
       }
       addLog('INFO', 'CHECK ' + parsed.files.length + ' file(s), ' + parsed.totalBlocks + ' block(s)');
       var hub = window.DevHubClient, repo = activeRepo;
+      /* show what the AI sent as OLD; invisible and non-ASCII characters appear as \uXXXX */
+      var logOld = function (bad) {
+        var file = parsed.files.filter(function (x) { return x.path === bad.path; })[0];
+        var block = file && file.blocks[(bad.blockIndex || 1) - 1];
+        if (!block) return;
+        var shown = block.oldStr.slice(0, 600).replace(/[^\x20-\x7e\n]/g, function (c) {
+          return '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4);
+        });
+        addLog('WARN', 'AI sent these OLD lines for ' + bad.path + ':\n' + shown);
+      };
       var onCommit = function () { setState('PATCHING', 'COMMIT', 75); };
       var batch = await hub.dispatchBatch(repo, parsed.files, onCommit);
       if (batch && !batch.ok && batch.error_code === 'GITHUB_409_CONFLICT') {
@@ -518,6 +528,7 @@
       if (batch) {
         if (!batch.ok) {
           var first = batch.errors && batch.errors[0];
+          if (first) logOld(first);
           if (first) return sendRepairPrompt(first.error_code, first.path, first.blockIndex, batch.error, first.actual);
           return halt((batch.error_code || 'GITHUB_ERROR') + ': ' + batch.error);
         }
@@ -526,6 +537,7 @@
         var pre = await hub.preflightValidate(repo, parsed.files);
         if (!pre.ok) {
           var bad = pre.errors[0];
+          logOld(bad);
           return sendRepairPrompt(bad.error_code, bad.path, bad.blockIndex, bad.error, bad.actual);
         }
         if (pre.validatedCount < parsed.files.length) return halt('PREFLIGHT_UNREADABLE: cannot read live files, nothing committed');
