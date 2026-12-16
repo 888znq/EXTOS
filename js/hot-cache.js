@@ -7,8 +7,32 @@
   var STORE = 'repos';
   var GQL_URL = 'https://api.github.com/graphql';
 
+  /* BARE_METAL_HOTCACHE_TELEMETRY_V1 */
   var repos = new Map();
   var metrics = [];
+  var subscribers = [];
+  var sseState = 'idle';
+
+  function getStatusSnapshot() {
+    return {
+      sseState: sseState,
+      repoCount: repos.size,
+      lastMetric: metrics.length ? metrics[metrics.length - 1] : null,
+      metrics: metrics.slice(-10)
+    };
+  }
+
+  function notifySubscribers(reason, detail) {
+    var snap = getStatusSnapshot();
+    snap.reason = reason || 'update';
+    if (detail) snap.detail = detail;
+    for (var i = 0; i < subscribers.length; i++) {
+      try { subscribers[i](snap); } catch (e) {}
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('extos-hotcache-update', { detail: snap }));
+    } catch (e2) {}
+  }
   var es = null;
 
   function nowMs() {
@@ -150,21 +174,36 @@
     if (!base || typeof EventSource !== 'function') return;
     if (es) { try { es.close(); } catch (e) {} }
     try {
+      sseState = 'connecting';
+      notifySubscribers('sse');
       es = new EventSource(base + '/hotcache/deltas.json');
+      es.onopen = function () {
+        sseState = 'online';
+        notifySubscribers('sse');
+      };
+      es.onerror = function () {
+        sseState = 'error';
+        notifySubscribers('sse');
+      };
       var onFrame = function (ev) {
         try {
           var msg = JSON.parse(ev.data || '{}');
           if (!msg || !msg.data) return;
+          if (sseState !== 'online') sseState = 'online';
           if (msg.path === '/' && typeof msg.data === 'object') {
             Object.keys(msg.data).forEach(function (k) { applyDelta(msg.data[k]); });
           } else if (typeof msg.data === 'object') {
             applyDelta(msg.data);
           }
+          notifySubscribers('delta');
         } catch (e) {}
       };
       es.addEventListener('put', onFrame);
       es.addEventListener('patch', onFrame);
-    } catch (e) {}
+    } catch (e) {
+      sseState = 'error';
+      notifySubscribers('sse');
+    }
   }
 
   async function gqlPost(token, query, variables) {
@@ -252,6 +291,7 @@
         'ms gql=' + m.t_gql_commit + 'ms total=' + m.t_total + 'ms (' + m.mode + ')'
       );
     }
+    notifySubscribers('metric', m);
   }
 
   async function getFilesFromL1(repoId, branch, paths) {
@@ -572,6 +612,16 @@
     getHeadOid: function (repoId) { var e = repos.get(repoId); return e ? (e.headOid || '') : ''; },
     commitBatchGraphQL: commitBatchGraphQL,
     commitStagedGraphQL: commitStagedGraphQL,
-    getMetrics: function () { return metrics.slice(); }
+    getMetrics: function () { return metrics.slice(); },
+    getStatus: getStatusSnapshot,
+    subscribe: function (fn) {
+      if (typeof fn !== 'function') return function () {};
+      if (subscribers.indexOf(fn) < 0) subscribers.push(fn);
+      try { fn(getStatusSnapshot()); } catch (e) {}
+      return function () {
+        var idx = subscribers.indexOf(fn);
+        if (idx >= 0) subscribers.splice(idx, 1);
+      };
+    }
   };
 })();

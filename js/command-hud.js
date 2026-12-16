@@ -22,8 +22,114 @@
   };
 
   var drawerOpen = false;
+  var hcPopOpen = false;
   var repos = [];
   var ui = {};
+
+  /* BARE_METAL_TELEMETRY_PILL_V1 */
+  function injectTelemetryStyles() {
+    if (document.getElementById('cmd-hc-style')) return;
+    var st = document.createElement('style');
+    st.id = 'cmd-hc-style';
+    st.textContent =
+      '#cmd-hc-pill{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 7px;' +
+      'background:#000432;color:#ffffff;border:1px solid rgba(255,255,255,0.32);border-radius:6px;' +
+      'font:700 10px ui-monospace,Menlo,Consolas,monospace;letter-spacing:0.2px;cursor:pointer;' +
+      'white-space:nowrap;flex-shrink:0;outline:none;line-height:1;}' +
+      '#cmd-hc-pill:hover{border-color:#00ff88;}' +
+      '#cmd-hc-dot{width:6px;height:6px;border-radius:50%;background:#facc15;flex-shrink:0;}' +
+      '#cmd-hc-dot.ok{background:#00ff88;box-shadow:0 0 6px rgba(0,255,136,0.7);}' +
+      '#cmd-hc-dot.err{background:#ff4d6d;box-shadow:0 0 6px rgba(255,77,109,0.7);}' +
+      '#cmd-hc-popover{position:fixed;right:10px;bottom:44px;width:440px;max-width:calc(100vw - 20px);' +
+      'background:#000432;color:#ffffff;border:1px solid rgba(255,255,255,0.38);border-radius:8px;' +
+      'box-shadow:0 10px 28px rgba(0,0,0,0.75);z-index:2147483000;display:none;overflow:hidden;' +
+      'font:11px ui-monospace,Menlo,Consolas,monospace;}' +
+      '#cmd-hc-popover.open{display:block;}' +
+      '#cmd-hc-pop-head{display:flex;align-items:center;justify-content:space-between;gap:8px;' +
+      'padding:6px 10px;border-bottom:1px solid rgba(255,255,255,0.18);font-weight:700;font-size:10px;}' +
+      '#cmd-hc-pop-meta{color:#38bdf8;font-weight:600;}' +
+      '#cmd-hc-pop-close{background:transparent;color:#ffffff;border:1px solid rgba(255,255,255,0.28);' +
+      'border-radius:4px;padding:1px 6px;cursor:pointer;font:700 10px ui-monospace,monospace;}' +
+      '#cmd-hc-pop-body{max-height:240px;overflow:auto;padding:6px 8px;}' +
+      '#cmd-hc-table{width:100%;border-collapse:collapse;font-size:10px;}' +
+      '#cmd-hc-table th,#cmd-hc-table td{padding:3px 5px;text-align:left;border-bottom:1px solid rgba(255,255,255,0.1);white-space:nowrap;}' +
+      '#cmd-hc-table th{color:#7c8bb5;font-weight:700;}' +
+      '#cmd-hc-table td.fast{color:#00ff88;font-weight:700;}' +
+      '#cmd-hc-empty{padding:10px 4px;color:#7c8bb5;text-align:center;}';
+    document.head.appendChild(st);
+  }
+
+  function setHcPopover(open) {
+    hcPopOpen = !!open;
+    if (ui.hcPopover) ui.hcPopover.classList.toggle('open', hcPopOpen);
+    if (hcPopOpen) renderHotCacheTelemetry();
+  }
+
+  function renderHotCacheTelemetry(snap) {
+    if (!ui.hcPill || !ui.hcDot || !ui.hcLabel) return;
+    var hc = window.HotCache;
+    var status = snap || (hc && typeof hc.getStatus === 'function' ? hc.getStatus() : null);
+    var list = (hc && typeof hc.getMetrics === 'function') ? hc.getMetrics() : (status && status.metrics ? status.metrics : []);
+    var last = list.length ? list[list.length - 1] : (status ? status.lastMetric : null);
+
+    var sse = status ? status.sseState : 'idle';
+    ui.hcDot.classList.remove('ok', 'err');
+    if (sse === 'online' || (last && last.t_gql_commit >= 0 && sse !== 'error')) {
+      ui.hcDot.classList.add('ok');
+    } else if (sse === 'error') {
+      ui.hcDot.classList.add('err');
+    }
+
+    if (last) {
+      ui.hcLabel.textContent = Math.round(last.t_l1_read || 0) + 'ms / ' + Math.round(last.t_gql_commit || 0) + 'ms';
+      ui.hcPill.title = 'HotCache (' + sse + ') | Last: ' + last.repo + ' @ ' + (last.commit || '') +
+        ' | L1=' + last.t_l1_read + 'ms guard=' + last.t_guard + 'ms gql=' + last.t_gql_commit + 'ms total=' + last.t_total + 'ms';
+    } else {
+      ui.hcLabel.textContent = '0ms / --';
+      ui.hcPill.title = 'HotCache (' + sse + ') | Click for last 10 patch metrics';
+    }
+
+    if (!hcPopOpen || !ui.hcPopBody) return;
+    if (ui.hcPopMeta) {
+      var pInfo = '';
+      if (window.UniversalRepo && typeof window.UniversalRepo.getPrefixStats === 'function') {
+        var ps = window.UniversalRepo.getPrefixStats();
+        if (ps && ps.frozen) pInfo = ' | \u2744+' + ps.overlayCount + ' hits:' + ps.hits;
+      }
+      ui.hcPopMeta.textContent = 'SSE:' + String(sse).toUpperCase() + pInfo;
+    }
+
+    ui.hcPopBody.textContent = '';
+    var recent = list.slice(-10).reverse();
+    if (!recent.length) {
+      ui.hcPopBody.appendChild(el('div', 'cmd-hc-empty', '', 'No HotCache commits yet (L1 RAM active)'));
+      return;
+    }
+
+    var tbl = el('table', 'cmd-hc-table');
+    var thead = document.createElement('thead');
+    var hr = document.createElement('tr');
+    ['REPO', 'SHA', 'L1', 'GRD', 'GQL', 'TOT', 'MODE'].forEach(function (h) {
+      hr.appendChild(el('th', '', '', h));
+    });
+    thead.appendChild(hr);
+    tbl.appendChild(thead);
+
+    var tbody = document.createElement('tbody');
+    recent.forEach(function (m) {
+      var tr = document.createElement('tr');
+      tr.appendChild(el('td', '', '', String(m.repo || '').slice(0, 12)));
+      tr.appendChild(el('td', '', '', String(m.commit || '--').slice(0, 7)));
+      tr.appendChild(el('td', '', 'fast', Math.round(m.t_l1_read || 0) + 'ms'));
+      tr.appendChild(el('td', '', '', Math.round(m.t_guard || 0) + 'ms'));
+      tr.appendChild(el('td', '', (m.t_gql_commit <= 500 ? 'fast' : ''), Math.round(m.t_gql_commit || 0) + 'ms'));
+      tr.appendChild(el('td', '', '', Math.round(m.t_total || 0) + 'ms'));
+      tr.appendChild(el('td', '', '', String(m.mode || '').slice(0, 10)));
+      tbody.appendChild(tr);
+    });
+    tbl.appendChild(tbody);
+    ui.hcPopBody.appendChild(tbl);
+  }
 
   function el(tag, id, cls, txt) {
     var n = document.createElement(tag);
@@ -277,10 +383,45 @@
     ui.payloadBtn = el('button', 'cmd-btn-payload', '', 'PAYLOAD');
     ui.payloadBtn.type = 'button';
 
+    injectTelemetryStyles();
+
+    ui.hcPill = el('button', 'cmd-hc-pill');
+    ui.hcPill.type = 'button';
+    ui.hcPill.setAttribute('aria-label', 'HotCache Telemetry');
+    ui.hcDot = el('span', 'cmd-hc-dot');
+    ui.hcLabel = el('span', 'cmd-hc-label', '', '0ms / --');
+    ui.hcPill.appendChild(ui.hcDot);
+    ui.hcPill.appendChild(ui.hcLabel);
+
+    ui.hcPopover = el('div', 'cmd-hc-popover');
+    var hcHead = el('div', 'cmd-hc-pop-head');
+    hcHead.appendChild(el('span', '', '', 'HOTCACHE TELEMETRY (LAST 10)'));
+    ui.hcPopMeta = el('span', 'cmd-hc-pop-meta', '', 'SSE:IDLE');
+    var hcClose = el('button', 'cmd-hc-pop-close', '', '\u2715');
+    hcClose.type = 'button';
+    hcHead.appendChild(ui.hcPopMeta);
+    hcHead.appendChild(hcClose);
+    ui.hcPopBody = el('div', 'cmd-hc-pop-body');
+    ui.hcPopover.appendChild(hcHead);
+    ui.hcPopover.appendChild(ui.hcPopBody);
+    document.body.appendChild(ui.hcPopover);
+
+    ui.hcPill.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      setHcPopover(!hcPopOpen);
+    });
+    hcClose.addEventListener('click', function () { setHcPopover(false); });
+    document.addEventListener('click', function (ev) {
+      if (!hcPopOpen) return;
+      if (ui.hcPopover && !ui.hcPopover.contains(ev.target) && ev.target !== ui.hcPill) {
+        setHcPopover(false);
+      }
+    });
+
     ui.logsBtn = el('button', 'cmd-btn-logs', '', 'LOGS');
     ui.logsBtn.type = 'button';
 
-    [pTrack, ui.repoSel, ui.promptInput, ui.modeToggleBtn, ui.payloadBtn, ui.logsBtn]
+    [pTrack, ui.repoSel, ui.promptInput, ui.modeToggleBtn, ui.payloadBtn, ui.hcPill, ui.logsBtn]
       .forEach(function (n) { ui.dock.appendChild(n); });
     ui.stageBar = el('div', 'cmd-stage');
     frame.appendChild(ui.stageBar);
@@ -375,6 +516,14 @@
     });
 
     if (window.PatchOrchestrator) window.PatchOrchestrator.subscribe(renderState);
+    if (window.HotCache && typeof window.HotCache.subscribe === 'function') {
+      window.HotCache.subscribe(renderHotCacheTelemetry);
+    } else {
+      renderHotCacheTelemetry();
+    }
+    window.addEventListener('extos-hotcache-update', function (ev) {
+      renderHotCacheTelemetry(ev && ev.detail);
+    });
 
     populateRepoDropdown();
     refreshRepoList();

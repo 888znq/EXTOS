@@ -24,11 +24,30 @@
   var pending = new Map();
   var onMsgListeners = [];
   var localEventListeners = [];
+  /* BARE_METAL_LOCAL_WS_GATE_V1 */
   var localWsState = "disconnected";
   var standaloneLocalWs = null;
   var standaloneLocalRetryMs = 1500;
   var standaloneLocalTimer = null;
+  var standaloneLocalAttempts = 0;
+  var MAX_CLOUD_WS_RETRIES = 2;
   var seq = 0;
+
+  function isCloudHosted() {
+    try {
+      var h = String(location.hostname || "").toLowerCase();
+      return /\.onrender\.com$/i.test(h) || (location.protocol === "https:" && h !== "localhost" && h !== "127.0.0.1");
+    } catch (e) { return false; }
+  }
+
+  function isLocalWsEnabled() {
+    try {
+      var flag = localStorage.getItem("extos:local-ws");
+      if (flag === "1") return true;
+      if (flag === "0") return false;
+    } catch (e) {}
+    return !isCloudHosted();
+  }
 
   function emitLocalEvent(evObj) {
     if (!evObj || typeof evObj !== "object") return;
@@ -43,6 +62,11 @@
 
   function connectStandaloneLocalWs(force) {
     if (global.parent !== global) return;
+    if (!force && !isLocalWsEnabled()) {
+      clearTimeout(standaloneLocalTimer);
+      emitLocalEvent({ type: "ws_state", state: "disconnected", ts: Date.now() });
+      return;
+    }
     if (!force && standaloneLocalWs && (standaloneLocalWs.readyState === 0 || standaloneLocalWs.readyState === 1)) {
       return;
     }
@@ -57,18 +81,30 @@
       } catch (e) {}
       standaloneLocalWs = null;
     }
-    if (force) standaloneLocalRetryMs = 1500;
+    if (force) {
+      standaloneLocalRetryMs = 1500;
+      standaloneLocalAttempts = 0;
+    }
+    var cloud = isCloudHosted();
+    if (!force && cloud && standaloneLocalAttempts >= MAX_CLOUD_WS_RETRIES) {
+      emitLocalEvent({ type: "ws_state", state: "disconnected", ts: Date.now() });
+      return;
+    }
+    standaloneLocalAttempts++;
     emitLocalEvent({ type: "ws_state", state: "connecting", ts: Date.now() });
     var ws;
     try { ws = new WebSocket(LOCAL_AGENT_WS); } catch (e) {
       emitLocalEvent({ type: "ws_state", state: "disconnected", ts: Date.now() });
-      standaloneLocalTimer = setTimeout(function () { connectStandaloneLocalWs(false); }, standaloneLocalRetryMs);
-      standaloneLocalRetryMs = Math.min(8000, Math.round(standaloneLocalRetryMs * 1.4));
+      if (!cloud || standaloneLocalAttempts < MAX_CLOUD_WS_RETRIES) {
+        standaloneLocalTimer = setTimeout(function () { connectStandaloneLocalWs(false); }, standaloneLocalRetryMs);
+        standaloneLocalRetryMs = Math.min(8000, Math.round(standaloneLocalRetryMs * 1.4));
+      }
       return;
     }
     standaloneLocalWs = ws;
     ws.onopen = function () {
       standaloneLocalRetryMs = 1500;
+      standaloneLocalAttempts = 0;
       emitLocalEvent({ type: "ws_state", state: "connected", ts: Date.now() });
     };
     ws.onmessage = function (ev) {
@@ -79,6 +115,7 @@
     ws.onclose = function () {
       if (standaloneLocalWs === ws) standaloneLocalWs = null;
       emitLocalEvent({ type: "ws_state", state: "disconnected", ts: Date.now() });
+      if (!isLocalWsEnabled() || (cloud && standaloneLocalAttempts >= MAX_CLOUD_WS_RETRIES)) return;
       standaloneLocalTimer = setTimeout(function () { connectStandaloneLocalWs(false); }, standaloneLocalRetryMs);
       standaloneLocalRetryMs = Math.min(8000, Math.round(standaloneLocalRetryMs * 1.4));
     };
@@ -308,6 +345,17 @@
     sandboxEval: function (code, context) { return rpc("sandbox.eval", { code: code, context: context || {} }); },
     localFetch: localFetch,
     localWsState: function () { return localWsState; },
+    isLocalWsEnabled: isLocalWsEnabled,
+    setLocalWsEnabled: function (enabled) {
+      try { localStorage.setItem("extos:local-ws", enabled ? "1" : "0"); } catch (e) {}
+      if (enabled) connectStandaloneLocalWs(true);
+      else {
+        clearTimeout(standaloneLocalTimer);
+        if (standaloneLocalWs) { try { standaloneLocalWs.close(); } catch (e2) {} standaloneLocalWs = null; }
+        emitLocalEvent({ type: "ws_state", state: "disconnected", ts: Date.now() });
+      }
+      return isLocalWsEnabled();
+    },
     localWsReconnect: function () {
       if (global.parent !== global) return rpc("local.wsReconnect", {}, 5000);
       connectStandaloneLocalWs(true);
