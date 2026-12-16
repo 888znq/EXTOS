@@ -37,32 +37,6 @@
   }
   setInterval(flush, 5000);
 
-  window.fetch = async (input, init) => {
-    const start = Date.now();
-    const url = String(input?.url || input).split('?')[0].slice(0, 200);
-    const method = init?.method || input?.method || 'GET';
-    try {
-      const res = await send(input, init);
-      log('fetch', { method, url, status: res.status, ms: Date.now() - start });
-      return res;
-    } catch (err) {
-      log('fetch_fail', { method, url, error: String(err), ms: Date.now() - start });
-      throw err;
-    }
-  };
-
-  for (const level of ['error', 'warn']) {
-    const original = console[level].bind(console);
-    console[level] = (...args) => {
-      original(...args);
-      log('console_' + level, args.map(a => a instanceof Error ? a.stack : a));
-    };
-  }
-
-  addEventListener('click', e => {
-    const el = e.target.closest?.('button, a, [id]');
-    if (el) log('click', { id: el.id, text: el.matches('button, a') ? el.textContent.trim().slice(0, 40) : '' });
-  }, true);
   addEventListener('error', e => log('error', { msg: e.message, file: e.filename, line: e.lineno }));
   addEventListener('unhandledrejection', e => log('promise_error', { msg: String(e.reason) }));
 })();

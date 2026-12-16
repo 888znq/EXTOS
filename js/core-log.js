@@ -57,6 +57,7 @@ Traps: DevWorkspaceDB is shared with cloud-sync.js, never change its version or 
   }
     function devLog(kind, msg) {
     const entry = { t: Date.now(), k: String(kind), m: String(logStr(msg)).slice(0, 1500) };
+    if (window.extosLog && !/^(Uncaught|Unhandled)/.test(entry.m)) window.extosLog(entry.k, entry.m);
     evLog.push(entry);
     if (evLog.length > LOG_MAX) evLog.splice(0, evLog.length - LOG_MAX);
     if (!logSaveTimer) {
