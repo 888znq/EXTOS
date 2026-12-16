@@ -167,23 +167,23 @@ body.cmd-clean-ui .panes-wrapper:not(.solo) .pane-body {
 }
 #cmd-dock button:hover { filter: brightness(1.18); }
 
-#cmd-btn-reask-bar {
+#cmd-dock #cmd-btn-reask-bar {
   display: none;
   background: var(--cmd-amber) !important;
 }
-#cmd-btn-reask-bar.show { display: inline-flex; }
+#cmd-dock #cmd-btn-reask-bar.show { display: inline-flex; }
 
 #cmd-btn-mic.is-live       { background: var(--cmd-green); }
 #cmd-btn-mic.is-muted      { background: var(--cmd-amber); }
 #cmd-btn-mic.is-connecting { background: var(--cmd-blue); }
 #cmd-btn-payload           { background: var(--cmd-blue); }
 #cmd-btn-payload.is-busy   { background: var(--cmd-amber); }
-#cmd-btn-end {
+#cmd-dock #cmd-btn-end {
   display: none;
   padding: 0 10px !important;
   background: var(--cmd-red) !important;
 }
-#cmd-btn-end.show { display: inline-flex; }
+#cmd-dock #cmd-btn-end.show { display: inline-flex; }
 
 /* Collapsible Bottom Drawer (0px collapsed -> 42vh expanded) */
 #cmd-log-drawer {
@@ -295,3 +295,4 @@ body.cmd-clean-ui .panes-wrapper:not(.solo) .pane-body {
   cursor: pointer;
 }
 #cmd-cfg-card .cfg-row button.save { background: var(--cmd-green); }
+#cmd-dock #cmd-btn-logs.has-err { background: var(--cmd-red); }

@@ -175,6 +175,7 @@
     ui.rollbackBtn.disabled = !s.rollbackCount;
     ui.rollbackBtn.textContent = s.rollbackCount ? ('ROLLBACK (' + s.rollbackCount + ')') : 'ROLLBACK';
     ui.payloadBtn.classList.toggle('is-busy', s.state === 'WEB_THINKING' || s.state === 'PATCHING' || s.state === 'RETRYING');
+    if (ui.logsBtn) ui.logsBtn.classList.toggle('has-err', s.state === 'HALTED_NEEDS_USER');
 
     populateRepoDropdown();
 
@@ -301,10 +302,11 @@
     ui.reaskBarBtn = el('button', 'cmd-btn-reask-bar', '', 'RE-ASK'); ui.reaskBarBtn.type = 'button';
     ui.micBtn      = el('button', 'cmd-btn-mic', '', 'MIC'); ui.micBtn.type = 'button';
     ui.payloadBtn  = el('button', 'cmd-btn-payload', '', 'PAYLOAD'); ui.payloadBtn.type = 'button';
+    ui.logsBtn     = el('button', 'cmd-btn-logs', '', 'LOGS'); ui.logsBtn.type = 'button'; ui.logsBtn.title = 'Toggle Live Logs, Rollback & Settings';
     ui.endBtn      = el('button', 'cmd-btn-end', '', '\u2715'); ui.endBtn.type = 'button';
     ui.endBtn.title = 'End Voice Live session';
 
-    [ui.repoSel, ui.statusPill, ui.reaskBarBtn, ui.micBtn, ui.payloadBtn, ui.endBtn].forEach(function (n) { dock.appendChild(n); });
+    [ui.repoSel, ui.statusPill, ui.reaskBarBtn, ui.micBtn, ui.payloadBtn, ui.logsBtn, ui.endBtn].forEach(function (n) { dock.appendChild(n); });
     frame.appendChild(dock);
 
     document.body.classList.add('cmd-hud-ready');
@@ -350,6 +352,7 @@
     });
 
     ui.statusPill.addEventListener('click', function () { setDrawer(!drawerOpen); });
+    ui.logsBtn.addEventListener('click', function () { setDrawer(!drawerOpen); });
     closeBtn.addEventListener('click', function () { setDrawer(false); });
     legacyBtn.addEventListener('click', function () { applyLegacyUi(document.body.classList.contains('cmd-clean-ui')); });
     cfgBtn.addEventListener('click', openCfg);
