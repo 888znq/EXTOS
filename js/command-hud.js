@@ -301,12 +301,13 @@
 
     ui.reaskBarBtn = el('button', 'cmd-btn-reask-bar', '', 'RE-ASK'); ui.reaskBarBtn.type = 'button';
     ui.micBtn      = el('button', 'cmd-btn-mic', '', 'MIC'); ui.micBtn.type = 'button';
+    ui.modeToggleBtn = el('button', 'cmd-btn-mode-toggle', '', '\u270E'); ui.modeToggleBtn.type = 'button';
     ui.payloadBtn  = el('button', 'cmd-btn-payload', '', 'PAYLOAD'); ui.payloadBtn.type = 'button';
     ui.logsBtn     = el('button', 'cmd-btn-logs', '', 'LOGS'); ui.logsBtn.type = 'button'; ui.logsBtn.title = 'Toggle Live Logs, Rollback & Settings';
     ui.endBtn      = el('button', 'cmd-btn-end', '', '\u2715'); ui.endBtn.type = 'button';
     ui.endBtn.title = 'End Voice Live session';
 
-    [ui.repoSel, ui.statusPill, ui.reaskBarBtn, ui.micBtn, ui.payloadBtn, ui.logsBtn, ui.endBtn].forEach(function (n) { dock.appendChild(n); });
+    [ui.repoSel, ui.modeToggleBtn, ui.payloadBtn, ui.statusPill, ui.logsBtn].forEach(function (n) { dock.appendChild(n); });
     frame.appendChild(dock);
 
     document.body.classList.add('cmd-hud-ready');
@@ -399,6 +400,9 @@
       paintVoiceButtons();
     });
 
+    ui.modeToggleBtn.addEventListener('click', function () { if (window.PatchOrchestrator && window.PatchOrchestrator.toggleInputMode) window.PatchOrchestrator.toggleInputMode(); });
+    ui.repoSel.addEventListener('pointerdown', function () { ui.repoSel.dataset.prev = ui.repoSel.value; });
+    ui.repoSel.addEventListener('click', function () { if (ui.repoSel.dataset.prev && ui.repoSel.value === ui.repoSel.dataset.prev && window.PatchOrchestrator) window.PatchOrchestrator.selectRepo(ui.repoSel.value, { prime: true, switchPane: true }); });
     ui.payloadBtn.addEventListener('click', function () {
       if (window.PatchOrchestrator) window.PatchOrchestrator.executePayload('');
     });

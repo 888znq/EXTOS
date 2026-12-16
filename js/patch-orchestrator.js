@@ -295,7 +295,7 @@
     setState('PRIMING', 'Sending 1st prompt: Pull ' + activeRepo + '...', 25);
     var sent = postToGemini({
       sendToAI: buildPrimingPrompt(activeRepo),
-      nuts: true,
+      nuts: false,
       hubWatch: true
     });
     if (!sent) {
@@ -353,7 +353,7 @@
 
     var ok = postToGemini({
       sendToAI: txt + '\n\n[Target Repo: ' + activeRepo + '. Output ONLY ONE fenced code block with ==== FILE: <path> ====, non-empty OLD anchor, ===SPLIT===, NEW, ===BLOCK===, and ===END_PATCH=== after the fence.]',
-      nuts: true,
+      nuts: false,
       hubWatch: true
     });
     if (!ok) {
@@ -383,7 +383,7 @@
       'Separate multiple blocks with ===BLOCK=== and place ===END_PATCH=== on the line immediately after the closing fence.';
     addLog('WARN', 'Auto-repair ' + retryCount + '/' + MAX_RETRIES + ' (' + errorCode + ')');
     lastProcessedSig = '';
-    postToGemini({ sendToAI: prompt, nuts: true, hubWatch: true });
+    postToGemini({ sendToAI: prompt, nuts: false, hubWatch: true });
   }
 
   function schedulePreviewRefresh(repoName) {
@@ -542,7 +542,7 @@
     addLog('INFO', 'Sending [Re-ask as Patch]');
     postToGemini({
       sendToAI: 'Convert your previous answer for ' + activeRepo + ' into strictly formatted delta patch blocks inside ONE fenced code block using ==== FILE: <path> ====, non-empty OLD anchor, ===SPLIT===, NEW, ===BLOCK===, followed by ===END_PATCH===.',
-      nuts: true,
+      nuts: false,
       hubWatch: true
     });
   }

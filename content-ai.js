@@ -579,7 +579,7 @@
     });
 
     // ── Universal DOM observer + streaming state machine ──
-    var NUTS_IDLE_MS = 3500;
+    var NUTS_IDLE_MS = 1200;
     var NORMAL_IDLE_MS = 1200;
     var nutsOn = false;
     var wasGen = false;
@@ -961,7 +961,7 @@ function emitPromptFocus(ev) {
   }
   if (hitBox) {
     lastFocusEmit = now;
-    up({ aiPromptFocused: true, aiSite: siteId });
+    /* v3: voice toggled via pencil/mic button */
   }
 }
 document.addEventListener('focusin', emitPromptFocus, true);
@@ -1010,7 +1010,7 @@ window.addEventListener('message', function (e) {
     sending = true;
     sendStartedAt = Date.now();
     ignoreFocusUntil = Date.now() + 1400;
-    if (d.nuts === true) nutsOn = true;
+    if (d.nuts === true) nutsOn = false;
     if (d.hubWatch === true) {
       hubWatchOn = true;
       FAST_DONE_IDLE_MS = 800;
