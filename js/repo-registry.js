@@ -1155,6 +1155,8 @@
         'The relevant files are attached in full below. Output ONLY ONE fenced code block containing exact Find-and-Replace blocks:\n' +
         TOK_FILE_OPEN + '<path>' + TOK_FILE_CLOSE + '\n<OLD exact context>\n' + TOK_SPLIT + '\n<NEW replacement>\n' +
         'Separate multiple blocks with ' + TOK_BLOCK + ' on its own line. For a new file, leave OLD empty. To delete a file, leave OLD empty and put ' + TOK_DELETE + ' after ' + TOK_SPLIT + '.\n' +
+        /* BARE_METAL_TIGHT_ANCHORS_V1: Static prefix rule to cut output decode tokens 50-70% without busting KV cache */
+        'TIGHT ANCHOR RULE: Keep every OLD block to the minimal 1-2 unique lines needed to match uniquely. Never repeat large unchanged blocks or 20+ unchanged lines in OLD or NEW.\n' +
         'If an === ACTIVE OVERLAY (LATEST EDITS) === section appears below, any file listed there supersedes the earlier frozen snapshot (or marks it deleted); always match ===SPLIT=== OLD anchors against the overlay copy.\n\n' +
         irText +
         blocks.join('\n\n') + restNote;

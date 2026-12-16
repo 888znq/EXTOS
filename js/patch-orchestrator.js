@@ -124,7 +124,293 @@
     return { ok: true, files: files, totalBlocks: blockIdx };
   }
 
-  window.StrictPatchParser = { parse: parseStrictPatch };
+  /* BARE_METAL_STREAM_PARSER_V1: Line-buffered streaming parser + mid-stream L1 RAM preflight + Base64 stager */
+  var FENCE_MARK = String.fromCharCode(96, 96, 96);
+
+  function utf8ToBase64(str) {
+    try {
+      var bytes = new TextEncoder().encode(String(str || ''));
+      var bin = '';
+      for (var i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      }
+      return btoa(bin);
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function preflightApplyUnique(cur, oldStr, newStr, fp) {
+    var hay = String(cur || '').replace(/\r\n/g, '\n');
+    var needle = String(oldStr || '').replace(/\r\n/g, '\n');
+    var repl = String(newStr || '').replace(/\r\n/g, '\n');
+    var pos = hay.indexOf(needle);
+    if (pos >= 0) {
+      if (hay.indexOf(needle, pos + 1) >= 0) {
+        return { ok: false, errorCode: 'AMBIGUOUS_ANCHOR', error: 'Ambiguous match in ' + fp };
+      }
+      return { ok: true, text: hay.slice(0, pos) + repl + hay.slice(pos + needle.length) };
+    }
+    var hLines = hay.split('\n');
+    var nTrim = needle.split('\n').map(function (l) { return l.trim(); });
+    if (nTrim.length > 0 && nTrim.some(function (l) { return l.length > 0; })) {
+      var hits = [];
+      for (var i = 0; i <= hLines.length - nTrim.length; i++) {
+        var ok = true;
+        for (var j = 0; j < nTrim.length; j++) {
+          if (hLines[i + j].trim() !== nTrim[j]) { ok = false; break; }
+        }
+        if (ok) {
+          hits.push(i);
+          if (hits.length > 1) break;
+        }
+      }
+      if (hits.length === 1) {
+        var idx = hits[0];
+        return { ok: true, text: hLines.slice(0, idx).concat(repl.split('\n'), hLines.slice(idx + nTrim.length)).join('\n') };
+      }
+      if (hits.length > 1) {
+        return { ok: false, errorCode: 'AMBIGUOUS_ANCHOR', error: 'Ambiguous match in ' + fp };
+      }
+    }
+    return { ok: false, errorCode: 'ANCHOR_NOT_FOUND', error: 'Chunk not found in ' + fp };
+  }
+
+  function createStreamingPatchParser(onFileReady) {
+    var pState = 'IDLE';
+    var inFence = false;
+    var buf = '';
+    var lastSnap = '';
+    var curPath = '';
+    var oldLines = [];
+    var newLines = [];
+    var blockCount = 0;
+    var emittedBlocks = [];
+
+    var fileLineRe = /^[ \t]*={2,}\s*FILE:\s*(.*?)\s*={2,}[ \t]*$/i;
+    var splitLineRe = /^[ \t]*={3,}\s*SPLIT\s*={3,}[ \t]*$/i;
+    var blockLineRe = /^[ \t]*={3,}\s*BLOCK[^=\n]*={3,}[ \t]*$/i;
+    var endLineRe = /^[ \t]*===END_PATCH===[ \t]*$/;
+
+    function emitBlock(isDelete, mode) {
+      if (!curPath) return;
+      var oldStr = oldLines.join('\n').replace(/^\n+|\n+$/g, '');
+      var newStr = newLines.join('\n').replace(/^\n+|\n+$/g, '');
+      var del = !!isDelete || newStr.trim() === TOK_DELETE;
+      if (!del && mode === 'SPLIT_REPLACE' && !oldStr.trim() && !newStr.trim()) return;
+      blockCount++;
+      var blk = {
+        index: blockCount,
+        path: curPath,
+        oldStr: del ? '' : oldStr,
+        newStr: del ? TOK_DELETE : newStr,
+        isDelete: del,
+        mode: mode || pState
+      };
+      emittedBlocks.push(blk);
+      if (typeof onFileReady === 'function') {
+        try { onFileReady(blk); } catch (e) {}
+      }
+    }
+
+    function processLine(line) {
+      var trimmed = line.trim();
+      if (endLineRe.test(trimmed)) {
+        if (pState === 'SPLIT_REPLACE' || pState === 'FULL_BLOCK') emitBlock(false, pState);
+        pState = 'IDLE';
+        oldLines = [];
+        newLines = [];
+        return;
+      }
+      if (trimmed.indexOf(FENCE_MARK) === 0) {
+        if (!inFence) {
+          inFence = true;
+          return;
+        }
+        if (trimmed === FENCE_MARK) {
+          if (pState === 'SPLIT_REPLACE' || pState === 'FULL_BLOCK') emitBlock(false, pState);
+          inFence = false;
+          pState = 'IDLE';
+          oldLines = [];
+          newLines = [];
+          return;
+        }
+      }
+
+      var fm = fileLineRe.exec(line);
+      if (pState === 'IDLE') {
+        if (fm) {
+          curPath = cleanPath(fm[1]);
+          oldLines = [];
+          newLines = [];
+          pState = 'SPLIT_FIND';
+        }
+        return;
+      }
+
+      if (pState === 'FILE_HEADER') {
+        if (!trimmed) return;
+        if (fm) {
+          curPath = cleanPath(fm[1]);
+          oldLines = [];
+          newLines = [];
+          pState = 'SPLIT_FIND';
+          return;
+        }
+        if (splitLineRe.test(line)) {
+          oldLines = [];
+          newLines = [];
+          pState = 'FULL_BLOCK';
+          return;
+        }
+        if (trimmed === TOK_DELETE) {
+          emitBlock(true, 'FULL_BLOCK');
+          oldLines = [];
+          newLines = [];
+          pState = 'IDLE';
+          return;
+        }
+        oldLines = [line];
+        newLines = [];
+        pState = 'SPLIT_FIND';
+        return;
+      }
+
+      if (pState === 'SPLIT_FIND') {
+        if (splitLineRe.test(line)) {
+          var hasOld = oldLines.some(function (l) { return l.trim().length > 0; });
+          newLines = [];
+          pState = hasOld ? 'SPLIT_REPLACE' : 'FULL_BLOCK';
+          return;
+        }
+        if (trimmed === TOK_DELETE && !oldLines.some(function (l) { return l.trim().length > 0; })) {
+          emitBlock(true, 'FULL_BLOCK');
+          oldLines = [];
+          newLines = [];
+          pState = 'IDLE';
+          return;
+        }
+        oldLines.push(line);
+        return;
+      }
+
+      if (pState === 'SPLIT_REPLACE' || pState === 'FULL_BLOCK') {
+        if (blockLineRe.test(line)) {
+          emitBlock(false, pState);
+          oldLines = [];
+          newLines = [];
+          pState = 'FILE_HEADER';
+          return;
+        }
+        if (fm) {
+          emitBlock(false, pState);
+          curPath = cleanPath(fm[1]);
+          oldLines = [];
+          newLines = [];
+          pState = 'SPLIT_FIND';
+          return;
+        }
+        newLines.push(line);
+      }
+    }
+
+    function feedChunk(chunk) {
+      if (!chunk) return;
+      buf += String(chunk).replace(/\r\n/g, '\n');
+      if (buf.charAt(buf.length - 1) === '\r') return;
+      var nlIdx;
+      while ((nlIdx = buf.indexOf('\n')) >= 0) {
+        var line = buf.slice(0, nlIdx).replace(/\r$/, '');
+        buf = buf.slice(nlIdx + 1);
+        processLine(line);
+      }
+    }
+
+    function feedSnapshot(fullText) {
+      var txt = String(fullText || '').replace(/\r\n/g, '\n');
+      if (!txt || txt === lastSnap) return;
+      if (lastSnap && txt.indexOf(lastSnap) === 0) {
+        var delta = txt.slice(lastSnap.length);
+        lastSnap = txt;
+        feedChunk(delta);
+        return;
+      }
+      reset();
+      lastSnap = txt;
+      feedChunk(txt);
+    }
+
+    function finish() {
+      if (buf.length) {
+        var rem = buf.replace(/\r$/, '');
+        buf = '';
+        processLine(rem);
+      }
+      if (pState === 'SPLIT_REPLACE' || pState === 'FULL_BLOCK') {
+        emitBlock(false, pState);
+        pState = 'IDLE';
+        oldLines = [];
+        newLines = [];
+      }
+      return emittedBlocks.slice();
+    }
+
+    function reset() {
+      pState = 'IDLE';
+      inFence = false;
+      buf = '';
+      lastSnap = '';
+      curPath = '';
+      oldLines = [];
+      newLines = [];
+      blockCount = 0;
+      emittedBlocks = [];
+    }
+
+    return {
+      feedChunk: feedChunk,
+      feedSnapshot: feedSnapshot,
+      finish: finish,
+      reset: reset,
+      getState: function () { return pState; },
+      getBlocks: function () { return emittedBlocks.slice(); }
+    };
+  }
+
+  /* BARE_METAL_DUAL_TIER_ROUTER_V1 */
+  function classifyPatchTier(promptText, namedPaths) {
+    var raw = String(promptText || '').trim();
+    var forcedFlash = /(?:^|\s)@flash\b/i.test(raw);
+    var forcedPro = /(?:^|\s)@(?:pro|think|thinking)\b/i.test(raw);
+    var cleanPrompt = raw.replace(/(?:^|\s)@(?:flash|pro|think|thinking)\b/gi, ' ').replace(/\s{2,}/g, ' ').trim();
+    if (forcedFlash && !forcedPro) {
+      return { tier: 'flash', model: 'gemini-3-flash', reason: 'override:@flash', cleanPrompt: cleanPrompt };
+    }
+    if (forcedPro) {
+      return { tier: 'pro', model: 'gemini-3-pro', reason: 'override:@pro', cleanPrompt: cleanPrompt };
+    }
+    var fileCount = Array.isArray(namedPaths) ? namedPaths.length : 0;
+    var archRe = /\b(architect|architecture|refactor|redesign|rewrite|migrate|migration|multi[- ]?file|cross[- ]?file|protocol|state\s*machine|pipeline|orchestrat|concurrency|race\s*condition|security|schema|end[- ]to[- ]end|all\s+files)\b|@all\b/i;
+    var surgicalRe = /\b(fix|tweak|css|style|color|font|padding|margin|label|text|typo|rename|button|icon|hide|show|toggle|log|mute|guard|null|undefined|1[- ]line|single|hotfix|bugfix)\b/i;
+    if (fileCount >= 2) {
+      return { tier: 'pro', model: 'gemini-3-pro', reason: 'multi_file(' + fileCount + ')', cleanPrompt: cleanPrompt };
+    }
+    if (archRe.test(cleanPrompt)) {
+      return { tier: 'pro', model: 'gemini-3-pro', reason: 'arch_keyword', cleanPrompt: cleanPrompt };
+    }
+    if (cleanPrompt.length > 360) {
+      return { tier: 'pro', model: 'gemini-3-pro', reason: 'long_spec(' + cleanPrompt.length + 'c)', cleanPrompt: cleanPrompt };
+    }
+    if (fileCount === 1 || surgicalRe.test(cleanPrompt) || cleanPrompt.length <= 160) {
+      return { tier: 'flash', model: 'gemini-3-flash', reason: fileCount === 1 ? 'single_file_surgical' : 'surgical_short', cleanPrompt: cleanPrompt };
+    }
+    return { tier: 'pro', model: 'gemini-3-pro', reason: 'default_complex', cleanPrompt: cleanPrompt };
+  }
+
+  window.StrictPatchParser = {
+    parse: parseStrictPatch,
+    createStreamParser: createStreamingPatchParser
+  };
 
   var state = 'IDLE';
   var activeRepo = 'DRVBOT';
@@ -147,6 +433,105 @@
   var pendingPrimeRepo = '';
   var stage = '', outcome = '', pulledRepo = '';
   var primeSeq = 0, primeSent = false;
+  var lastRoute = { tier: 'flash', model: 'gemini-3-flash', reason: 'default' };
+  var streamSession = null;
+
+  function perfNow() {
+    return (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
+  }
+
+  function getStoredGhToken() {
+    try {
+      return (localStorage.getItem('split-view:bot-gh-token') || localStorage.getItem('split-view:gh-token') || '').trim();
+    } catch (e) { return ''; }
+  }
+
+  function beginStreamSession(repoName, activeRunId) {
+    var sess = {
+      repo: repoName,
+      runId: activeRunId,
+      staged: {},
+      errors: [],
+      skipped: false,
+      totalPreflightMs: 0,
+      blockCount: 0,
+      parser: null
+    };
+    sess.parser = createStreamingPatchParser(function (blk) {
+      var t0 = perfNow();
+      sess.blockCount++;
+      var U = window.UniversalRepo;
+      var rec = (U && typeof U.resolveTarget === 'function') ? U.resolveTarget(repoName) : null;
+      var ws = (rec && typeof U.getCachedFiles === 'function') ? U.getCachedFiles(rec.id) : null;
+      if (!rec || !ws) {
+        sess.skipped = true;
+        return;
+      }
+      var fp = blk.path;
+      if (!fp || fp.indexOf('..') >= 0) {
+        sess.errors.push({ path: fp, blockIndex: blk.index, errorCode: 'MALFORMED_PATCH_BLOCK', error: 'Invalid path: ' + fp });
+        return;
+      }
+      var prevEntry = sess.staged[fp];
+      var beforeText = prevEntry ? prevEntry.beforeText : ((fp in ws) ? ws[fp] : null);
+      var curText = prevEntry ? (prevEntry.isDelete ? '' : prevEntry.afterText) : ((fp in ws) ? ws[fp] : '');
+      var afterText = null;
+
+      if (blk.isDelete) {
+        afterText = null;
+      } else if (!blk.oldStr.trim()) {
+        afterText = blk.newStr.replace(/\s+$/, '') + '\n';
+      } else {
+        if (!(fp in ws) && !prevEntry) {
+          sess.skipped = true;
+          return;
+        }
+        var applied = preflightApplyUnique(curText, blk.oldStr, blk.newStr, fp);
+        if (!applied.ok) {
+          sess.errors.push({ path: fp, blockIndex: blk.index, errorCode: applied.errorCode, error: applied.error });
+          sess.totalPreflightMs += (perfNow() - t0);
+          return;
+        }
+        afterText = applied.text;
+      }
+
+      if (afterText !== null && U && typeof U.validateFile === 'function') {
+        try {
+          U.validateFile(fp, afterText, beforeText);
+        } catch (vErr) {
+          sess.errors.push({ path: fp, blockIndex: blk.index, errorCode: 'SYNTAX_GUARD_FAILED', error: String((vErr && vErr.message) || vErr) });
+          sess.totalPreflightMs += (perfNow() - t0);
+          return;
+        }
+      }
+
+      var b64 = afterText !== null ? utf8ToBase64(afterText) : '';
+      var dt = perfNow() - t0;
+      sess.totalPreflightMs += dt;
+      sess.staged[fp] = {
+        path: fp,
+        beforeText: beforeText,
+        afterText: afterText,
+        base64: b64,
+        isDelete: afterText === null,
+        blocks: (prevEntry ? prevEntry.blocks : 0) + 1,
+        valid: true,
+        t_ms: dt
+      };
+      if (typeof window.devLog === 'function') {
+        window.devLog('STREAM-PF', fp + ' preflight OK in ' + dt.toFixed(1) + 'ms (b64=' + b64.length + 'c)');
+      }
+    });
+    streamSession = sess;
+    return sess;
+  }
+
+  function feedStreamChunk(chunk) {
+    if (!chunk) return false;
+    if (!streamSession || streamSession.repo !== activeRepo) beginStreamSession(activeRepo, runId);
+    streamSession.parser.feedChunk(chunk);
+    return true;
+  }
 
   try {
     var savedRepo = localStorage.getItem(LS_ACTIVE_REPO);
@@ -174,6 +559,12 @@
       stage: stage,
       outcome: outcome,
       pulledRepo: pulledRepo,
+      lastRoute: lastRoute,
+      streamPreflight: streamSession ? {
+        stagedCount: Object.keys(streamSession.staged).length,
+        errorCount: streamSession.errors.length,
+        preflightMs: Number(streamSession.totalPreflightMs.toFixed(1))
+      } : null,
       rollbackCount: appliedCommits.length,
       lastCommit: appliedCommits.length ? appliedCommits[appliedCommits.length - 1] : null,
       logs: logs
@@ -424,9 +815,13 @@
       if (id !== runId || state !== 'WEB_THINKING') return;
       var lo = txt.toLowerCase();
       var named = p.paths.filter(function (f) { return lo.indexOf(f.toLowerCase()) >= 0; });
-      var msg = window.UniversalRepo.buildPrompt(p.rec.id, txt, named.length ? named : undefined);
-      addLog('INFO', 'PAYLOAD -> ' + repo, { chars: msg.length });
-      if (!postToGemini({ sendToAI: msg, nuts: false, hubWatch: true })) return halt('AI pane unreachable');
+      var route = classifyPatchTier(txt, named);
+      lastRoute = { tier: route.tier, model: route.model, reason: route.reason };
+      var cleanTxt = route.cleanPrompt || txt;
+      beginStreamSession(repo, id);
+      var msg = window.UniversalRepo.buildPrompt(p.rec.id, cleanTxt, named.length ? named : undefined);
+      addLog('INFO', 'PAYLOAD [' + route.tier.toUpperCase() + '] -> ' + repo, { model: route.model, reason: route.reason, chars: msg.length });
+      if (!postToGemini({ sendToAI: msg, nuts: false, hubWatch: true, modelTier: route.tier, preferredModel: route.model })) return halt('AI pane unreachable');
       if (promptEl) promptEl.value = '';
     }).catch(function (e) {
       if (id === runId) halt('PAYLOAD: ' + String((e && e.message) || e));
@@ -479,7 +874,8 @@
       'Fix and resend the COMPLETE delta patch in ONE fenced code block using ==== FILE: <path> ====, non-empty OLD anchor, ===SPLIT===, NEW, ===BLOCK===, and ===END_PATCH=== after the closing fence.';
     addLog('WARN', 'Auto-repair ' + retryCount + '/' + MAX_RETRIES + ' (' + errorCode + ')');
     lastProcessedSig = '';
-    if (!postToGemini({ sendToAI: prompt, nuts: false, hubWatch: true })) halt('AI pane unreachable');
+    beginStreamSession(activeRepo, runId);
+    if (!postToGemini({ sendToAI: prompt, nuts: false, hubWatch: true, modelTier: lastRoute.tier, preferredModel: lastRoute.model })) halt('AI pane unreachable');
   }
 
   function schedulePreviewRefresh(repoName) {
@@ -525,6 +921,82 @@
         addLog('WARN', 'AI sent these OLD lines for ' + bad.path + ':\n' + shown);
       };
       var onCommit = function () { setState('PATCHING', 'COMMIT', 75); };
+      /* BARE_METAL_STREAM_FASTPATH_V1: 0ms post-stream dispatch when mid-stream L1 preflight validated 100% of files */
+      if (streamSession && streamSession.repo === repo) {
+        try {
+          streamSession.parser.feedSnapshot(text);
+          streamSession.parser.finish();
+        } catch (spErr) {}
+      }
+      var fastCommitted = null;
+      var fastRec = (window.UniversalRepo && typeof window.UniversalRepo.resolveTarget === 'function') ? window.UniversalRepo.resolveTarget(repo) : null;
+      var fastTok = getStoredGhToken();
+      if (
+        fastRec && fastTok &&
+        window.HotCache && typeof window.HotCache.commitStagedGraphQL === 'function' &&
+        streamSession && streamSession.repo === repo && !streamSession.skipped && !streamSession.errors.length
+      ) {
+        var allReady = parsed.files.length > 0 && parsed.files.every(function (f) {
+          var st = streamSession.staged[f.path];
+          return !!(st && st.valid && st.blocks === f.blocks.length);
+        });
+        if (allReady) {
+          var changedPaths = [];
+          var stagedMap = {};
+          var b64Map = {};
+          var upserts = {};
+          var deletes = [];
+          for (var fi = 0; fi < parsed.files.length; fi++) {
+            var pth = parsed.files[fi].path;
+            var entry = streamSession.staged[pth];
+            if (entry.afterText === entry.beforeText) continue;
+            changedPaths.push(pth);
+            stagedMap[pth] = entry.isDelete ? null : entry.afterText;
+            if (!entry.isDelete) {
+              b64Map[pth] = entry.base64;
+              upserts[pth] = entry.afterText;
+            } else {
+              deletes.push(pth);
+            }
+          }
+          if (changedPaths.length) {
+            try {
+              Object.defineProperty(stagedMap, '__preEncodedBase64', { value: b64Map, enumerable: false });
+              onCommit();
+              var fastMsg = 'EXTOS Stream Patch (' + fastRec.name + '): ' + changedPaths.slice(0, 5).join(', ') +
+                (changedPaths.length > 5 ? ' +' + (changedPaths.length - 5) + ' more' : '');
+              var tFast0 = perfNow();
+              fastCommitted = await window.HotCache.commitStagedGraphQL(fastRec, changedPaths, stagedMap, fastMsg, fastTok);
+              if (fastCommitted && fastCommitted.sha) {
+                var fastMs = perfNow() - tFast0;
+                if (typeof window.UniversalRepo.applyHotDelta === 'function') {
+                  window.UniversalRepo.applyHotDelta(fastRec.id, upserts, deletes);
+                }
+                addLog('OK', 'STREAM-FASTPATH ' + changedPaths.length + ' file(s) @ ' + String(fastCommitted.sha).slice(0, 7) +
+                  ' | preflight=' + streamSession.totalPreflightMs.toFixed(1) + 'ms gql=' + fastMs.toFixed(0) + 'ms');
+                changedPaths.forEach(function (cp) {
+                  appliedCommits.push({
+                    cmd_id: 'stream-' + Date.now(),
+                    repo: fastRec.id,
+                    shortRepo: repo,
+                    path: cp,
+                    prev_blob_sha: (fastCommitted.prevShas && fastCommitted.prevShas[cp]) || '',
+                    commit_sha: fastCommitted.sha,
+                    ts: istNow()
+                  });
+                });
+                saveRollbackStack();
+                showReask = false;
+                streamSession = null;
+                watchDeploy(repo, fastCommitted.sha, changedPaths).catch(function (err) { halt('BUILD_WATCH: ' + String((err && err.message) || err)); });
+                return;
+              }
+            } catch (fastErr) {
+              addLog('WARN', 'Stream fast-path fallback -> dispatchBatch: ' + String((fastErr && fastErr.message) || fastErr).slice(0, 80));
+            }
+          }
+        }
+      }
       var batch = await hub.dispatchBatch(repo, parsed.files, onCommit);
       if (batch && !batch.ok && batch.error_code === 'GITHUB_409_CONFLICT') {
         addLog('WARN', '409 -> re-read and retry');
@@ -603,8 +1075,24 @@
       return;
     }
 
+    if (d.usageMetadata && typeof d.usageMetadata === 'object' && window.UniversalRepo && typeof window.UniversalRepo.recordCacheUsage === 'function') {
+      window.UniversalRepo.recordCacheUsage(activeRepo, d.usageMetadata);
+    }
+
     if (d.aiStreaming === true) {
       clearTimeout(endTimer);
+      if (state === 'WEB_THINKING' || state === 'RETRYING') {
+        if (!streamSession || streamSession.repo !== activeRepo) beginStreamSession(activeRepo, runId);
+        if (typeof d.aiChunk === 'string' && d.aiChunk) {
+          streamSession.parser.feedChunk(d.aiChunk);
+        } else {
+          var sCodes = Array.isArray(d.aiCode) ? d.aiCode.filter(function (c) {
+            return c && (c.indexOf(TOK_SPLIT) >= 0 || /^[ \t]*={2,}\s*FILE:/im.test(c) || c.indexOf(TOK_DELETE) >= 0);
+          }) : [];
+          var sText = sCodes.length ? sCodes.join('\n' + TOK_BLOCK + '\n') : (typeof d.aiReply === 'string' ? d.aiReply : '');
+          if (sText) streamSession.parser.feedSnapshot(sText);
+        }
+      }
       if (state === 'PRIMING' || state === 'WEB_THINKING' || state === 'RETRYING') setState(state);
       return;
     }
@@ -687,6 +1175,10 @@
     addLog: addLog,
     pingGeminiPanes: pingGeminiPanes,
     getActiveRepo: function () { return activeRepo; },
-    getInputMode: function () { return inputMode; }
+    getInputMode: function () { return inputMode; },
+    getLastRoute: function () { return lastRoute; },
+    classifyTier: classifyPatchTier,
+    createStreamingPatchParser: createStreamingPatchParser,
+    feedStreamChunk: feedStreamChunk
   };
 })();
