@@ -269,11 +269,11 @@
     document.body.classList.add('cmd-hud-ready');
 
     function applyLegacyUi(showLegacy) {
-      document.body.classList.toggle('cmd-clean-ui', !showLegacy);
+      document.body.classList.remove('cmd-clean-ui');
       try { localStorage.setItem(LS_LEGACY_UI, showLegacy ? '1' : '0'); } catch (e) {}
       setTimeout(function () { try { window.dispatchEvent(new Event('resize')); } catch (e2) {} }, 25);
     }
-    try { applyLegacyUi(localStorage.getItem(LS_LEGACY_UI) === '1'); } catch (e0) { applyLegacyUi(false); }
+    document.body.classList.remove('cmd-clean-ui'); try { localStorage.removeItem(LS_LEGACY_UI); } catch (e0) {}
 
     /* Repo Dropdown: changing OR re-selecting the same repo triggers 1st context prompt */
     var selOpen = false;

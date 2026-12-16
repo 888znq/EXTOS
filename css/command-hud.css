@@ -9,29 +9,11 @@
   --cmd-text: #FFFFFF;
 }
 
-body.cmd-clean-ui .cr-strip,
-body.cmd-clean-ui #taskbarMain,
-body.cmd-clean-ui #bmBar,
-body.cmd-clean-ui #devBottomBar,
-body.cmd-clean-ui #ext-voice-bar,
-body.cmd-clean-ui #apk-dock,
-body.cmd-clean-ui .pane-bar,
-body.cmd-clean-ui .zoom-controls {
-  display: none !important;
-}
-
+/* Original Chrome top area, pane bars, zoom controls & theme kept 100% intact */
+body.cmd-hud-ready #devBottomBar,
 body.cmd-hud-ready #ext-voice-bar,
 body.cmd-hud-ready #apk-dock {
   display: none !important;
-}
-
-body.cmd-clean-ui #frame,
-body.cmd-clean-ui #panesWrapper {
-  background: var(--cmd-navy) !important;
-}
-
-body.cmd-clean-ui .panes-wrapper:not(.solo) .pane-body {
-  border-left: 2px solid var(--cmd-navy) !important;
 }
 
 /* Single Compact Bottom Bar */
