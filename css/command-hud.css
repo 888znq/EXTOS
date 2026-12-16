@@ -1,4 +1,4 @@
-/* EXTOS_CMD_CENTER_V2 - Zero-Noise 2-Pane Split + Single Compact Bottom Bar (#000432 / #2E7D32 / #C62828) */
+/* EXTOS_CMD_CENTER_V4 - Clean 50/50 Split + [Repo | Prompt Input | Pencil/Mic | PAYLOAD | LOGS] */
 :root {
   --cmd-navy: #000432;
   --cmd-surface: #0a104a;
@@ -9,7 +9,6 @@
   --cmd-text: #FFFFFF;
 }
 
-/* Default Noise-Free Mode: hide ALL top chrome, pane headers, floating zoom dots, and duplicate legacy bottom bars */
 body.cmd-clean-ui .cr-strip,
 body.cmd-clean-ui #taskbarMain,
 body.cmd-clean-ui #bmBar,
@@ -21,7 +20,6 @@ body.cmd-clean-ui .zoom-controls {
   display: none !important;
 }
 
-/* Even in Legacy UI mode, keep duplicate voice/apk docks hidden so only one bottom bar exists */
 body.cmd-hud-ready #ext-voice-bar,
 body.cmd-hud-ready #apk-dock {
   display: none !important;
@@ -36,129 +34,110 @@ body.cmd-clean-ui .panes-wrapper:not(.solo) .pane-body {
   border-left: 2px solid var(--cmd-navy) !important;
 }
 
-/* Single Compact Bottom Bar (38px, edge-to-edge, 2px gaps, zero borders) */
+/* Single Compact Bottom Bar */
 #cmd-dock {
+  position: relative;
   flex: 0 0 38px;
   height: 38px;
   min-height: 38px;
   display: flex;
   align-items: stretch;
   gap: 2px;
-  padding: 2px;
+  padding: 3px 2px 2px 2px;
   box-sizing: border-box;
   background: var(--cmd-navy);
   z-index: 70;
   user-select: none;
 }
 
+/* Slim 3px edge-to-edge progress line along top edge of dock (zero text clutter) */
+#cmd-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  background: transparent;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+}
+#cmd-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--cmd-blue);
+  transition: width 0.2s ease;
+}
+#cmd-dock[data-state="VERIFIED"] #cmd-progress-fill {
+  width: 100% !important;
+  background: var(--cmd-green);
+}
+#cmd-dock[data-state="HALTED_NEEDS_USER"] #cmd-progress-fill {
+  width: 100% !important;
+  background: var(--cmd-red);
+}
+#cmd-dock[data-state="PRIMING"] #cmd-progress-fill,
+#cmd-dock[data-state="WEB_THINKING"] #cmd-progress-fill,
+#cmd-dock[data-state="PATCHING"] #cmd-progress-fill,
+#cmd-dock[data-state="RETRYING"] #cmd-progress-fill {
+  width: 35%;
+  animation: cmdSlimSlide 1.1s linear infinite;
+}
+#cmd-dock[data-state="RETRYING"] #cmd-progress-fill {
+  background: var(--cmd-amber);
+}
+@keyframes cmdSlimSlide {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
 #cmd-repo-select {
   flex: 0 0 auto;
-  min-width: 124px;
-  max-width: 185px;
+  min-width: 104px;
+  max-width: 160px;
   border: 0;
   border-radius: 0;
   padding: 0 8px;
   background: var(--cmd-green);
   color: #FFFFFF;
   font: 800 11px/1 ui-monospace, Menlo, Consolas, monospace;
-  letter-spacing: 0.3px;
   cursor: pointer;
   outline: none;
 }
 #cmd-repo-select option {
   background: var(--cmd-navy);
   color: #FFFFFF;
-  font-weight: 700;
 }
 
-/* Inline Status + Progress Pill (tap toggles bottom Log Drawer) */
-#cmd-status-pill {
+/* Full-width Prompt Input Box */
+#cmd-prompt-input {
   flex: 1 1 auto;
-  min-width: 90px;
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px;
+  min-width: 80px;
+  border: 0;
+  border-radius: 0;
+  padding: 0 10px;
   background: var(--cmd-surface);
   color: #FFFFFF;
-  cursor: pointer;
-  overflow: hidden;
+  caret-color: #FFFFFF;
+  font: 600 12px/1 ui-monospace, Menlo, Consolas, monospace;
+  outline: none;
+  user-select: text;
 }
-
-#cmd-progress-fill {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 0%;
-  background: rgba(46, 125, 50, 0.55);
-  transition: width 0.2s ease;
-  pointer-events: none;
+#cmd-prompt-input::placeholder {
+  color: rgba(255, 255, 255, 0.42);
 }
-#cmd-status-pill[data-state="HALTED_NEEDS_USER"] #cmd-progress-fill {
-  width: 100% !important;
-  background: rgba(198, 40, 40, 0.85);
-}
-#cmd-status-pill[data-state="VERIFIED"] #cmd-progress-fill {
-  width: 100% !important;
-  background: rgba(46, 125, 50, 0.85);
-}
-#cmd-status-pill[data-state="PRIMING"] #cmd-progress-fill,
-#cmd-status-pill[data-state="WEB_THINKING"] #cmd-progress-fill,
-#cmd-status-pill[data-state="PATCHING"] #cmd-progress-fill,
-#cmd-status-pill[data-state="RETRYING"] #cmd-progress-fill {
-  width: 35%;
-  background: rgba(21, 101, 192, 0.78);
-  animation: cmdIndet 1.15s linear infinite;
-}
-#cmd-status-pill[data-state="RETRYING"] #cmd-progress-fill {
-  background: rgba(199, 119, 0, 0.85);
-}
-@keyframes cmdIndet {
-  0%   { transform: translateX(-100%); }
-  100% { transform: translateX(300%); }
-}
-
-#cmd-state-badge {
-  position: relative;
-  z-index: 1;
-  flex: 0 0 auto;
-  padding: 3px 6px;
-  background: rgba(0, 4, 50, 0.65);
-  color: #FFFFFF;
-  font: 800 10px/1 ui-monospace, Menlo, Consolas, monospace;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-}
-#cmd-status-pill[data-state="VOICE_LIVE"] #cmd-state-badge,
-#cmd-status-pill[data-state="VERIFIED"] #cmd-state-badge { background: var(--cmd-green); }
-#cmd-status-pill[data-state="PRIMING"] #cmd-state-badge,
-#cmd-status-pill[data-state="WEB_THINKING"] #cmd-state-badge { background: var(--cmd-blue); }
-#cmd-status-pill[data-state="PATCHING"] #cmd-state-badge,
-#cmd-status-pill[data-state="RETRYING"] #cmd-state-badge { background: var(--cmd-amber); }
-#cmd-status-pill[data-state="HALTED_NEEDS_USER"] #cmd-state-badge { background: var(--cmd-red); }
-
-#cmd-status-text {
-  position: relative;
-  z-index: 1;
-  flex: 1 1 auto;
-  min-width: 0;
-  font: 600 10px/1 ui-monospace, Menlo, Consolas, monospace;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+#cmd-prompt-input:focus {
+  background: #111966;
 }
 
 #cmd-dock button {
   flex: 0 0 auto;
   border: 0;
   border-radius: 0;
-  padding: 0 12px;
+  padding: 0 11px;
   background: var(--cmd-surface);
   color: #FFFFFF;
   font: 800 11px/1 ui-monospace, Menlo, Consolas, monospace;
-  letter-spacing: 0.4px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -167,25 +146,28 @@ body.cmd-clean-ui .panes-wrapper:not(.solo) .pane-body {
 }
 #cmd-dock button:hover { filter: brightness(1.18); }
 
-#cmd-dock #cmd-btn-reask-bar {
-  display: none;
-  background: var(--cmd-amber) !important;
+/* Pencil (Write) default -> Mic (Voice) solid green */
+#cmd-dock #cmd-btn-mode-toggle {
+  min-width: 36px;
+  padding: 0 10px;
+  font-size: 14px;
+  background: var(--cmd-surface);
 }
-#cmd-dock #cmd-btn-reask-bar.show { display: inline-flex; }
-
-#cmd-btn-mic.is-live       { background: var(--cmd-green); }
-#cmd-btn-mic.is-muted      { background: var(--cmd-amber); }
-#cmd-btn-mic.is-connecting { background: var(--cmd-blue); }
-#cmd-btn-payload           { background: var(--cmd-blue); }
-#cmd-btn-payload.is-busy   { background: var(--cmd-amber); }
-#cmd-dock #cmd-btn-end {
-  display: none;
-  padding: 0 10px !important;
-  background: var(--cmd-red) !important;
+#cmd-dock #cmd-btn-mode-toggle.is-voice {
+  background: var(--cmd-green);
 }
-#cmd-dock #cmd-btn-end.show { display: inline-flex; }
 
-/* Collapsible Bottom Drawer (0px collapsed -> 42vh expanded) */
+#cmd-dock #cmd-btn-payload {
+  background: var(--cmd-blue);
+}
+#cmd-dock #cmd-btn-payload.is-busy {
+  background: var(--cmd-amber);
+}
+#cmd-dock #cmd-btn-logs.has-err {
+  background: var(--cmd-red);
+}
+
+/* Collapsible Log Drawer */
 #cmd-log-drawer {
   position: fixed;
   left: 0;
@@ -229,9 +211,8 @@ body.cmd-clean-ui .panes-wrapper:not(.solo) .pane-body {
 #cmd-log-actions button:disabled { opacity: 0.35; cursor: default; }
 #cmd-log-actions button.btn-rollback { background: var(--cmd-red); }
 #cmd-log-actions button.btn-retry    { background: var(--cmd-green); }
-#cmd-log-actions button.btn-reask    { background: var(--cmd-amber); }
-#cmd-log-actions button.mode-hub     { background: var(--cmd-blue); }
-#cmd-log-actions button.legacy-on    { background: var(--cmd-green); }
+#cmd-log-actions button.btn-reask    { display: none; background: var(--cmd-amber); }
+#cmd-log-actions button.btn-reask.show { display: inline-flex; align-items: center; }
 #cmd-log-actions .cmd-log-spacer     { flex: 1 1 auto; min-width: 8px; }
 
 #cmd-log-body {
@@ -250,7 +231,7 @@ body.cmd-clean-ui .panes-wrapper:not(.solo) .pane-body {
 .cmd-log-line.lvl-ERR  { color: #FF8A80; font-weight: 700; }
 .cmd-log-line.lvl-INFO { color: #E3F2FD; }
 
-/* DEV_HUB Config Modal */
+/* Config Modal */
 #cmd-cfg-modal {
   position: fixed;
   inset: 0;
@@ -271,11 +252,9 @@ body.cmd-clean-ui .panes-wrapper:not(.solo) .pane-body {
   flex-direction: column;
   gap: 8px;
   font: 600 11px/1.4 ui-monospace, Menlo, Consolas, monospace;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.75);
 }
 #cmd-cfg-card label { display: flex; flex-direction: column; gap: 3px; }
-#cmd-cfg-card input,
-#cmd-cfg-card select {
+#cmd-cfg-card input {
   height: 30px;
   padding: 0 8px;
   border: 0;
@@ -295,4 +274,3 @@ body.cmd-clean-ui .panes-wrapper:not(.solo) .pane-body {
   cursor: pointer;
 }
 #cmd-cfg-card .cfg-row button.save { background: var(--cmd-green); }
-#cmd-dock #cmd-btn-logs.has-err { background: var(--cmd-red); }
