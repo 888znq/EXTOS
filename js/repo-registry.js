@@ -30,6 +30,11 @@
   var repoShas = {};
   var promptsByRepo = {};
   var syncingRepo = {};
+  var sessionPrefixCache = {};
+  var PREFIX_OVERLAY_MAX_FILES = 10;
+  var PREFIX_OVERLAY_MAX_RATIO = 0.15;
+  var PREFIX_CACHE_TOKEN_FLOOR = 4096;
+  var devResetCtxBtn = null;
   var selectedId = '__auto__';
   var SYNC_MIN_GAP_MS = 25000;
   var SYNC_POLL_MS = 90000;
@@ -785,6 +790,7 @@
         if (!wanted[curPaths[j]]) {
           delete repoFiles[rec.id][curPaths[j]];
           delete repoShas[rec.id][curPaths[j]];
+          recordOverlayMutation(rec.id, curPaths[j], null);
           await dbDelFile(rec.id, curPaths[j]);
         }
       }
@@ -795,6 +801,7 @@
           var text = b64ToUtf8(blob.content || '').replace(/\r\n/g, '\n');
           repoFiles[rec.id][b.path] = text;
           repoShas[rec.id][b.path] = b.sha;
+          recordOverlayMutation(rec.id, b.path, text);
           await dbPutFile(rec.id, b.path, b.sha, text);
         }));
       }
@@ -942,6 +949,165 @@
     return (picked.length ? picked : allPaths.slice(0, MAX_FILES)).sort();
   }
 
+  /* BARE_METAL_PREFIX_CACHE_V2: Session Frozen Prefix + Insertion-Order Active Overlay */
+  function computeOverlayStats(snap) {
+    if (!snap) return { count: 0, bytes: 0, ratio: 0 };
+    var bytes = 0;
+    for (var i = 0; i < snap.overlayOrder.length; i++) {
+      var fp = snap.overlayOrder[i];
+      var v = snap.overlayFiles[fp];
+      bytes += (v === null) ? 32 : String(v || '').length;
+    }
+    return {
+      count: snap.overlayOrder.length,
+      bytes: bytes,
+      ratio: snap.baseBytes > 0 ? (bytes / snap.baseBytes) : 0
+    };
+  }
+
+  function updatePrefixResetBtn() {
+    if (!devResetCtxBtn) return;
+    var rec = resolveTarget(selectedId);
+    var snap = rec ? sessionPrefixCache[rec.id] : null;
+    if (!snap) {
+      devResetCtxBtn.textContent = '\u2744';
+      devResetCtxBtn.style.color = '#7c8bb5';
+      devResetCtxBtn.title = 'Frozen Prefix Cache: idle (builds on next prompt)';
+      return;
+    }
+    var st = computeOverlayStats(snap);
+    var pct = Math.round(st.ratio * 100);
+    devResetCtxBtn.textContent = st.count ? ('\u2744+' + st.count) : '\u2744';
+    devResetCtxBtn.style.color = st.count ? '#38bdf8' : '#00ff85';
+    devResetCtxBtn.title = 'Reset Frozen Prefix (' + rec.name + ' | base ~' + snap.estBaseTokens +
+      ' tok | overlay ' + st.count + ' file(s), ' + pct + '% | hits ' + snap.hits + ')';
+  }
+
+  function resetSessionPrefix(repoId, silent) {
+    if (repoId) {
+      var rec = resolveTarget(repoId);
+      var id = rec ? rec.id : repoId;
+      delete sessionPrefixCache[id];
+      if (window.NeuralContext && typeof window.NeuralContext.resetBaseline === 'function') {
+        window.NeuralContext.resetBaseline(id);
+      }
+      ulog('PREFIX', 'Reset frozen prefix for ' + id);
+      if (!silent) toast('\u2744 Context prefix reset (' + (rec ? rec.name : id) + ')', 2000);
+    } else {
+      sessionPrefixCache = {};
+      if (window.NeuralContext && typeof window.NeuralContext.resetBaseline === 'function') {
+        window.NeuralContext.resetBaseline();
+      }
+      ulog('PREFIX', 'Reset frozen prefix for all repos');
+      if (!silent) toast('\u2744 All frozen prefixes cleared', 2000);
+    }
+    updatePrefixResetBtn();
+  }
+
+  function recordOverlayMutation(repoId, fp, contentOrNull) {
+    var snap = sessionPrefixCache[repoId];
+    if (!snap || !fp || PROTECTED_RE.test(fp)) return;
+    var idx = snap.overlayOrder.indexOf(fp);
+    if (contentOrNull === null) {
+      if (fp in snap.baseFiles) {
+        if (idx < 0) snap.overlayOrder.push(fp);
+        snap.overlayFiles[fp] = null;
+      } else {
+        delete snap.overlayFiles[fp];
+        if (idx >= 0) snap.overlayOrder.splice(idx, 1);
+      }
+    } else {
+      var norm = String(contentOrNull).replace(/\r\n/g, '\n');
+      if ((fp in snap.baseFiles) && snap.baseFiles[fp] === norm) {
+        delete snap.overlayFiles[fp];
+        if (idx >= 0) snap.overlayOrder.splice(idx, 1);
+      } else {
+        if (idx < 0) snap.overlayOrder.push(fp);
+        snap.overlayFiles[fp] = norm;
+      }
+    }
+    updatePrefixResetBtn();
+  }
+
+  function reconcileOverlay(snap, ws, sel) {
+    for (var i = 0; i < snap.basePaths.length; i++) {
+      var bp = snap.basePaths[i];
+      if (!(bp in ws)) {
+        recordOverlayMutation(snap.repoId, bp, null);
+      } else if (ws[bp] !== snap.baseFiles[bp]) {
+        recordOverlayMutation(snap.repoId, bp, ws[bp]);
+      } else if (bp in snap.overlayFiles) {
+        recordOverlayMutation(snap.repoId, bp, ws[bp]);
+      }
+    }
+    for (var j = 0; j < sel.length; j++) {
+      var sp = sel[j];
+      if (!(sp in snap.baseFiles) && (sp in ws)) {
+        recordOverlayMutation(snap.repoId, sp, ws[sp]);
+      }
+    }
+    for (var k = snap.overlayOrder.length - 1; k >= 0; k--) {
+      var op = snap.overlayOrder[k];
+      if (!(op in snap.baseFiles) && !(op in ws)) {
+        delete snap.overlayFiles[op];
+        snap.overlayOrder.splice(k, 1);
+      }
+    }
+  }
+
+  function shouldRebasePrefix(snap, rec, forceReset) {
+    if (!snap || !snap.frozenText) return 'init';
+    if (forceReset) return 'manual';
+    if (snap.branch !== rec.branch) return 'branch';
+    var st = computeOverlayStats(snap);
+    if (st.count >= PREFIX_OVERLAY_MAX_FILES) return 'files>=' + PREFIX_OVERLAY_MAX_FILES;
+    if (st.count >= 2 && snap.baseBytes > 0 && st.ratio > PREFIX_OVERLAY_MAX_RATIO) {
+      return 'ratio=' + Math.round(st.ratio * 100) + '%';
+    }
+    if (st.count === 1 && snap.baseBytes > 0 && st.ratio > 0.65) {
+      return 'single_ratio=' + Math.round(st.ratio * 100) + '%';
+    }
+    return '';
+  }
+
+  function recordCacheUsage(repoId, usageMetadata) {
+    if (!usageMetadata || typeof usageMetadata !== 'object') return null;
+    var cached = Number(usageMetadata.cachedContentTokenCount || 0);
+    var promptTok = Number(usageMetadata.promptTokenCount || 0);
+    if (!cached && !promptTok) return null;
+    var rec = resolveTarget(repoId);
+    var hitPct = promptTok > 0 ? Math.round((cached / promptTok) * 100) : 0;
+    var entry = { cached: cached, promptTok: promptTok, hitPct: hitPct, ts: Date.now() };
+    if (rec && sessionPrefixCache[rec.id]) {
+      sessionPrefixCache[rec.id].lastUsage = entry;
+    }
+    ulog('PREFIX', (rec ? rec.name : 'REPO') + ' usageMetadata cached=' + cached + '/' + promptTok + ' (' + hitPct + '%)');
+    return entry;
+  }
+
+  function getPrefixStats(repoId) {
+    var rec = resolveTarget(repoId || selectedId);
+    if (!rec) return null;
+    var snap = sessionPrefixCache[rec.id];
+    if (!snap) return { repoId: rec.id, frozen: false, overlayCount: 0, overlayBytes: 0, overlayRatio: 0, hits: 0, rebases: 0 };
+    var st = computeOverlayStats(snap);
+    return {
+      repoId: rec.id,
+      frozen: true,
+      baseOid: snap.baseOid,
+      baseBytes: snap.baseBytes,
+      estBaseTokens: snap.estBaseTokens,
+      meetsTokenFloor: snap.estBaseTokens >= PREFIX_CACHE_TOKEN_FLOOR,
+      overlayCount: st.count,
+      overlayBytes: st.bytes,
+      overlayRatio: st.ratio,
+      hits: snap.hits,
+      rebases: snap.rebases,
+      lastUsage: snap.lastUsage,
+      createdAt: snap.createdAt
+    };
+  }
+
   function buildPrompt(repoId, instruction, explicitPaths) {
     var rec = resolveTarget(repoId);
     var ws = repoFiles[rec.id] || {};
@@ -949,38 +1115,99 @@
     var filteredWs = {};
     allPaths.forEach(function (fp) { filteredWs[fp] = ws[fp]; });
     var rawInstr = String(instruction || '');
-    var forceFullIr = /@(?:fullir|resetir)\b/i.test(rawInstr);
-    var cleanInstr = rawInstr.replace(/\s*@(?:fullir|resetir)\b/gi, '').trim();
+    var forceReset = /@(?:fullir|resetir|resetctx)\b/i.test(rawInstr);
+    var cleanInstr = rawInstr.replace(/\s*@(?:fullir|resetir|resetctx)\b/gi, '').trim();
     var sel = (Array.isArray(explicitPaths) && explicitPaths.length) ? explicitPaths.slice().sort() : selectFiles(rec.id, cleanInstr);
-    var irText = '';
-    if (window.NeuralContext && typeof window.NeuralContext.compile === 'function') {
-      try {
-        var irRes = window.NeuralContext.compile(rec.id, filteredWs, {
-          kind: rec.kind,
-          selectedFiles: sel,
-          forceFull: forceFullIr,
-          maxChars: 14000
-        });
-        if (irRes && irRes.text) irText = irRes.text + '\n\n';
-      } catch (irErr) {}
+
+    var snap = sessionPrefixCache[rec.id] || null;
+    if (snap) reconcileOverlay(snap, ws, sel);
+    var rebaseReason = shouldRebasePrefix(snap, rec, forceReset);
+
+    if (rebaseReason) {
+      var prevRebases = snap ? snap.rebases : 0;
+      var hadSnap = !!snap;
+      var irText = '';
+      if (window.NeuralContext && typeof window.NeuralContext.compile === 'function') {
+        try {
+          var irRes = window.NeuralContext.compile(rec.id, filteredWs, {
+            kind: rec.kind,
+            selectedFiles: sel,
+            forceFull: true,
+            maxChars: 14000
+          });
+          if (irRes && irRes.text) irText = irRes.text + '\n\n';
+        } catch (irErr) {}
+      }
+      var baseFiles = {};
+      var blocks = sel.map(function (fp) {
+        var txt = String(ws[fp] || '');
+        baseFiles[fp] = txt;
+        return TOK_FILE_OPEN + fp + TOK_FILE_CLOSE + '\n' + txt;
+      });
+      var rest = allPaths.filter(function (fp) { return sel.indexOf(fp) < 0; });
+      var restNote = rest.length
+        ? (irText
+          ? '\n\nOTHER FILES IN ' + rec.id + ' (indexed in @SYMTAB above - if needed, reply ONLY @filepath, e.g. @' + rest[0] + ').'
+          : '\n\nOTHER FILES IN ' + rec.id + ' (not attached - if needed, reply with ONLY @filepath and NO patch):\n' + rest.map(function (f) { return '@' + f; }).join(' '))
+        : '';
+      var frozenText =
+        'DIRECT MODULAR FILE MODE (Target Repo: ' + rec.id + ' | Type: ' + rec.kind + ' - NO INDEXING, NO @parts)\n' +
+        'The relevant files are attached in full below. Output ONLY ONE fenced code block containing exact Find-and-Replace blocks:\n' +
+        TOK_FILE_OPEN + '<path>' + TOK_FILE_CLOSE + '\n<OLD exact context>\n' + TOK_SPLIT + '\n<NEW replacement>\n' +
+        'Separate multiple blocks with ' + TOK_BLOCK + ' on its own line. For a new file, leave OLD empty. To delete a file, leave OLD empty and put ' + TOK_DELETE + ' after ' + TOK_SPLIT + '.\n' +
+        'If an === ACTIVE OVERLAY (LATEST EDITS) === section appears below, any file listed there supersedes the earlier frozen snapshot (or marks it deleted); always match ===SPLIT=== OLD anchors against the overlay copy.\n\n' +
+        irText +
+        blocks.join('\n\n') + restNote;
+
+      var baseOid = (window.HotCache && typeof window.HotCache.getHeadOid === 'function')
+        ? (window.HotCache.getHeadOid(rec.id) || '')
+        : '';
+      var estBaseTokens = Math.ceil(frozenText.length / 4);
+      snap = {
+        repoId: rec.id,
+        branch: rec.branch,
+        baseOid: baseOid,
+        frozenText: frozenText,
+        baseBytes: frozenText.length,
+        estBaseTokens: estBaseTokens,
+        basePaths: sel.slice(),
+        baseFiles: baseFiles,
+        overlayOrder: [],
+        overlayFiles: {},
+        hits: 0,
+        rebases: prevRebases + (hadSnap ? 1 : 0),
+        lastUsage: null,
+        createdAt: Date.now()
+      };
+      sessionPrefixCache[rec.id] = snap;
+      ulog('PREFIX', rec.name + ' ' + (hadSnap ? ('REBASED (' + rebaseReason + ')') : 'FROZEN') +
+        ' | base=' + frozenText.length + 'B (~' + estBaseTokens + ' tok)' +
+        (estBaseTokens < PREFIX_CACHE_TOKEN_FLOOR ? ' [below 4096 floor]' : ' [>=4096 cacheable]'));
+    } else {
+      snap.hits++;
+      var stHit = computeOverlayStats(snap);
+      ulog('PREFIX', rec.name + ' FROZEN HIT #' + snap.hits + ' | overlay=' + stHit.count +
+        ' file(s) ' + stHit.bytes + 'B (' + Math.round(stHit.ratio * 100) + '%)');
     }
-    var blocks = sel.map(function (fp) {
-      return TOK_FILE_OPEN + fp + TOK_FILE_CLOSE + '\n' + String(ws[fp] || '');
-    });
-    var rest = allPaths.filter(function (fp) { return sel.indexOf(fp) < 0; });
-    var restNote = rest.length
-      ? (irText
-        ? '\n\nOTHER FILES IN ' + rec.id + ' (indexed in @SYMTAB above - if needed, reply ONLY @filepath, e.g. @' + rest[0] + ').'
-        : '\n\nOTHER FILES IN ' + rec.id + ' (not attached - if needed, reply with ONLY @filepath and NO patch):\n' + rest.map(function (f) { return '@' + f; }).join(' '))
-      : '';
+
+    var overlayBlock = '';
+    if (snap.overlayOrder.length) {
+      var overlayParts = snap.overlayOrder.map(function (fp) {
+        var val = snap.overlayFiles[fp];
+        if (val === null) return TOK_FILE_OPEN + fp + TOK_FILE_CLOSE + '\n' + TOK_DELETE;
+        return TOK_FILE_OPEN + fp + TOK_FILE_CLOSE + '\n' + val;
+      });
+      overlayBlock =
+        '\n\n=== ACTIVE OVERLAY (LATEST EDITS) ===\n' +
+        'The files below were updated or attached after the frozen snapshot above and SUPERSEDE earlier copies:\n\n' +
+        overlayParts.join('\n\n') +
+        '\n=== END ACTIVE OVERLAY ===';
+    }
+
+    updatePrefixResetBtn();
     return (
-      'DIRECT MODULAR FILE MODE (Target Repo: ' + rec.id + ' | Type: ' + rec.kind + ' - NO INDEXING, NO @parts)\n' +
-      'The relevant files are attached in full below. Output ONLY ONE fenced code block containing exact Find-and-Replace blocks:\n' +
-      TOK_FILE_OPEN + '<path>' + TOK_FILE_CLOSE + '\n<OLD exact context>\n' + TOK_SPLIT + '\n<NEW replacement>\n' +
-      'Separate multiple blocks with ' + TOK_BLOCK + ' on its own line. For a new file, leave OLD empty. To delete a file, leave OLD empty and put ' + TOK_DELETE + ' after ' + TOK_SPLIT + '.\n\n' +
-      /* BARE_METAL_PREFIX_CACHE_V1: Static sorted files FIRST for Gemini implicit KV prefix caching, dynamic REQUEST last */
-      irText +
-      blocks.join('\n\n') + restNote +
+      snap.frozenText +
+      overlayBlock +
       '\n\nREQUEST: ' + cleanInstr +
       '\n\nIMPORTANT: Immediately after the closing triple-backtick fence of your patch, output only the single line ===END_PATCH=== so the patch applies immediately.'
     );
@@ -1418,10 +1645,12 @@
         if (staged[fp] === null) {
           delete ws[fp];
           delete repoShas[rec.id][fp];
+          recordOverlayMutation(rec.id, fp, null);
           await dbDelFile(rec.id, fp);
         } else {
           ws[fp] = staged[fp];
           if (treeShas[fp]) repoShas[rec.id][fp] = treeShas[fp];
+          recordOverlayMutation(rec.id, fp, staged[fp]);
           await dbPutFile(rec.id, fp, repoShas[rec.id][fp] || '', staged[fp]);
         }
       }
@@ -1652,6 +1881,9 @@
   window.addEventListener('message', function (e) {
     var d = e.data;
     if (!d || typeof d !== 'object') return;
+    if (d.usageMetadata && typeof d.usageMetadata === 'object') {
+      recordCacheUsage(window.__uniLoopRepo || selectedId, d.usageMetadata);
+    }
     if (isBlockedByOtherEngine()) {
       clearUniAutoTimer();
       return;
@@ -1717,6 +1949,7 @@
     populateSelect(devSelEl);
     var vSel = document.querySelector('#ext-voice-bar select.lh-target');
     if (vSel) populateSelect(vSel);
+    updatePrefixResetBtn();
     try { window.dispatchEvent(new CustomEvent('extos-repo-registry-updated')); } catch (e) {}
   }
 
@@ -1729,7 +1962,9 @@
     st.textContent =
       '#dev-repo-select{height:24px;max-width:128px;padding:0 6px;border-radius:6px;border:1px solid #ffffff;' +
       'background:#000432;color:#00ff85;font:700 11px ui-monospace,Menlo,Consolas,monospace;cursor:pointer;outline:none;}' +
-      '#dev-repo-select option{background:#000432;color:#ffffff;}';
+      '#dev-repo-select option{background:#000432;color:#ffffff;}' +
+      '#dev-reset-ctx{height:24px;padding:0 6px;border-radius:6px;border:1px solid #ffffff;' +
+      'background:#000432;color:#7c8bb5;font:700 11px ui-monospace,Menlo,Consolas,monospace;cursor:pointer;outline:none;}';
     document.head.appendChild(st);
 
     devSelEl = document.createElement('select');
@@ -1758,7 +1993,17 @@
       toast('\uD83D\uDD17 Saved live URL for ' + r.name, 2500);
     });
     ins.parentNode.insertBefore(devSelEl, ins);
+    devResetCtxBtn = document.createElement('button');
+    devResetCtxBtn.id = 'dev-reset-ctx';
+    devResetCtxBtn.type = 'button';
+    devResetCtxBtn.setAttribute('aria-label', 'Reset Frozen Prefix Cache');
+    devResetCtxBtn.addEventListener('click', function () {
+      var r = resolveTarget(selectedId);
+      resetSessionPrefix(r ? r.id : '', false);
+    });
+    ins.parentNode.insertBefore(devResetCtxBtn, ins);
     populateSelect(devSelEl);
+    updatePrefixResetBtn();
   }
 
   loadSaved();
@@ -2553,6 +2798,9 @@
     },
     runLoop: runLoop,
     buildPrompt: buildPrompt,
+    resetSessionPrefix: resetSessionPrefix,
+    getPrefixStats: getPrefixStats,
+    recordCacheUsage: recordCacheUsage,
     applyAndPush: applyAndPush,
     refreshUi: refreshAllTargetSelects,
     getCachedFiles: function (repoId) {
@@ -2572,6 +2820,7 @@
           var sha = (v && typeof v.sha === 'string') ? v.sha : '';
           repoFiles[rec.id][fp] = txt.replace(/\r\n/g, '\n');
           if (sha) repoShas[rec.id][fp] = sha;
+          recordOverlayMutation(rec.id, fp, repoFiles[rec.id][fp]);
           dbPutFile(rec.id, fp, repoShas[rec.id][fp] || '', repoFiles[rec.id][fp]);
         });
       }
@@ -2579,6 +2828,7 @@
         deletes.forEach(function (fp) {
           delete repoFiles[rec.id][fp];
           delete repoShas[rec.id][fp];
+          recordOverlayMutation(rec.id, fp, null);
           dbDelFile(rec.id, fp);
         });
       }
