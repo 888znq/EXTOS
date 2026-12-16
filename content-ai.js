@@ -499,17 +499,41 @@
       for (i = 0; i < codes.length; i++) {
         if (hasPatchMarkers(codes[i])) { hasPatchCode = true; break; }
       }
-      if (!hasPatchCode) {
-        var docCodes = collectCodesFromRoot(document.body || document.documentElement, input);
-        if (docCodes.length) {
-          var lastDoc = docCodes[docCodes.length - 1];
-          if (hasPatchMarkers(lastDoc)) {
-            codes = [lastDoc];
-            if (!text || text.indexOf('===SPLIT===') < 0) text = lastDoc;
+      /* NO_STALE_PREV_TURN_FALLBACK */
+      var replyHasFileReq = /(?:(?:^|[^A-Za-z0-9_])@[A-Za-z0-9_./-]{2,}|\bpart[ _-]?\d+\b|\b(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.(?:js|mjs|cjs|ts|tsx|jsx|css|html|htm|json|xml|kt|java|gradle|kts|py|yml|yaml|md|txt|sh|ps1|bat|properties)\b|\b[A-Za-z0-9_.-]+\.(?:js|mjs|cjs|ts|tsx|jsx|css|html|json|xml|kt|java|gradle|kts|py)\b)/i.test(text || '');
+      if (!hasPatchCode && !replyHasFileReq) {
+        if (!el || !text.trim()) {
+          var docCodes = collectCodesFromRoot(document.body || document.documentElement, input);
+          if (docCodes.length) {
+            var lastDoc = docCodes[docCodes.length - 1];
+            if (hasPatchMarkers(lastDoc)) {
+              codes = [lastDoc];
+              text = lastDoc;
+              hasPatchCode = true;
+            } else if (!codes.length) {
+              codes = [lastDoc];
+              text = lastDoc;
+            }
+          }
+        } else {
+          var sideNodes = (document.body || document.documentElement).querySelectorAll('pre code, .cm-content');
+          var lastSide = '';
+          for (i = 0; i < sideNodes.length; i++) {
+            var sn = sideNodes[i];
+            if (!sn || !sn.isConnected || isChromeArea(sn) || isUserTurn(sn)) continue;
+            if (input && (sn === input || sn.contains(input) || input.contains(sn))) continue;
+            var inAnyTurn = false;
+            for (var r = 0; r < els.length; r++) {
+              if (els[r] && (els[r] === sn || els[r].contains(sn))) { inAnyTurn = true; break; }
+            }
+            if (inAnyTurn) continue;
+            var stxt = extractCodeText(sn);
+            if (stxt && hasPatchMarkers(stxt) && !isPromptEcho(stxt)) lastSide = stxt;
+          }
+          if (lastSide) {
+            codes = [lastSide];
+            if (text.indexOf('===SPLIT===') < 0) text = lastSide;
             hasPatchCode = true;
-          } else if (!codes.length) {
-            codes = [lastDoc];
-            if (!text) text = lastDoc;
           }
         }
       }
@@ -610,7 +634,7 @@
       if (!text.trim() && !snap.codes.length) return;
       if (!text.trim() && snap.codes.length) text = snap.codes.join('\n');
       if (isPromptEcho(text)) return;
-      var key = snap.sig;
+      var key = isFinal === true ? snap.sig : (snap.sig + '|P');
       if (key === lastKey) return;
       lastKey = key;
       /* STRIP_END_PATCH_TOKEN */
@@ -681,7 +705,7 @@
       var warmingUp = (now - T0 < 4000) && !wasGen;
       var sigChanged = snap.sig !== lastSig;
       /* FILE_TAG_REPLY_WATCH */
-      var hasFileTags = /(?:@[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}|@part\d+|\b(?:js|css|src|public)\/[A-Za-z0-9_.-]+\.(?:js|css|html|json))\b/i.test(snap.text || '');
+      var hasFileTags = /(?:(?:^|[^A-Za-z0-9_])@[A-Za-z0-9_./-]{2,}|\bpart[ _-]?\d+\b|\b(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.(?:js|mjs|cjs|ts|tsx|jsx|css|html|htm|json|xml|kt|java|gradle|kts|py|yml|yaml|md|txt|sh|ps1|bat|properties)\b|\b[A-Za-z0-9_.-]+\.(?:js|mjs|cjs|ts|tsx|jsx|css|html|json|xml|kt|java|gradle|kts|py)\b)/i.test(snap.text || '');
 
       if (warmingUp) {
         lastSig = snap.sig;
@@ -706,7 +730,7 @@
 
       var _rt = snap.text || ''; var hasEndToken = snap.hasPatch && _rt.lastIndexOf('===END_PATCH===') > _rt.lastIndexOf('===SPLIT===');
       var hasFooterActions = !stopEl && (snap.hasPatch || hasFileTags) && !!(snap.replyEl && snap.replyEl.querySelector(
-        'button[aria-label*="Copy" i], button[aria-label*="Good" i], button[aria-label*="Bad" i], button[aria-label*="Share" i], [class*="response-footer"] button, [class*="action-bar"] button'
+        'button[aria-label*="Good" i], button[aria-label*="Bad" i], button[aria-label*="Share" i], [class*="response-footer"] button, [class*="action-bar"] button'
       ));
       var activeStream = !hasEndToken && (!!stopEl || (!sawStop && changes.length >= 3) || (fromMutation && sigChanged && wasGen));
       if (activeStream) {
@@ -919,20 +943,70 @@
       });
     }
 
-    window.addEventListener('message', function (e) {
-      if (e.source !== window.parent) return;
-      var d = e.data;
-      if (!d || typeof d !== 'object') return;
-      if (typeof d.nutsMode === 'boolean') {
-        nutsOn = d.nutsMode;
-        if (nutsOn && detectAiInterface()) announceReady();
-      }
-      if (typeof d.sendToAI === 'string' && d.sendToAI) {
-        if (sending && Date.now() - sendStartedAt < 25000) return;
-        sending = true;
-        sendStartedAt = Date.now();
-        if (d.nuts === true) nutsOn = true;
-        send(d.sendToAI, 0);
-      }
-    });
+/* EXTOS_CMD_CENTER_V1 - Focus->Voice hook, live draft injection, and 800ms stability mode */
+var ignoreFocusUntil = 0;
+var lastFocusEmit = 0;
+var hubWatchOn = false;
+
+function emitPromptFocus(ev) {
+  var now = Date.now();
+  if (now < ignoreFocusUntil || now - lastFocusEmit < 650) return;
+  var inp = findInput();
+  if (!inp) return;
+  var t = ev && ev.target;
+  if (t && (t === inp || inp.contains(t))) {
+    lastFocusEmit = now;
+    up({ aiPromptFocused: true, aiSite: siteId });
+  }
+}
+document.addEventListener('focusin', emitPromptFocus, true);
+document.addEventListener('pointerdown', emitPromptFocus, true);
+
+function draftIntoEditor(text) {
+  var inp = findInput();
+  if (!inp) return;
+  ignoreFocusUntil = Date.now() + 900;
+  if (inp.tagName === 'TEXTAREA' || inp.tagName === 'INPUT') {
+    setNativeInputValue(inp, text);
+    return;
+  }
+  try {
+    inp.focus();
+    var range = document.createRange();
+    range.selectNodeContents(inp);
+    var sel = window.getSelection();
+    if (sel) { sel.removeAllRanges(); sel.addRange(range); }
+    inp.textContent = text;
+    inp.classList.remove('ql-blank');
+    inp.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+  } catch (eDraft) {
+    fillAsync(inp, text, function () {});
+  }
+}
+
+window.addEventListener('message', function (e) {
+  if (e.source !== window.parent) return;
+  var d = e.data;
+  if (!d || typeof d !== 'object') return;
+  if (typeof d.nutsMode === 'boolean') {
+    nutsOn = d.nutsMode;
+    if (nutsOn && detectAiInterface()) announceReady();
+  }
+  if (typeof d.draftToAI === 'string') {
+    draftIntoEditor(d.draftToAI);
+    return;
+  }
+  if (typeof d.sendToAI === 'string' && d.sendToAI) {
+    if (sending && Date.now() - sendStartedAt < 25000) return;
+    sending = true;
+    sendStartedAt = Date.now();
+    ignoreFocusUntil = Date.now() + 1400;
+    if (d.nuts === true) nutsOn = true;
+    if (d.hubWatch === true) {
+      hubWatchOn = true;
+      FAST_DONE_IDLE_MS = 800;
+    }
+    send(d.sendToAI, 0);
+  }
+});
   })();

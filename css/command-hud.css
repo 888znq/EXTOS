@@ -1,0 +1,321 @@
+/* EXTOS_CMD_CENTER_V1 - High-contrast edge-to-edge Command Center HUD (#000432 / #2E7D32 / #C62828) */
+:root {
+  --cmd-navy: #000432;
+  --cmd-surface: #0a104a;
+  --cmd-green: #2E7D32;
+  --cmd-red: #C62828;
+  --cmd-amber: #C77700;
+  --cmd-blue: #1565C0;
+  --cmd-text: #FFFFFF;
+}
+
+body.cmd-zen-chrome .cr-strip,
+body.cmd-zen-chrome #taskbarMain,
+body.cmd-zen-chrome #bmBar,
+body.cmd-zen-chrome #devBottomBar {
+  display: none !important;
+}
+
+body.cmd-hud-ready #ext-voice-bar {
+  display: none !important;
+}
+
+#cmd-repo-bar {
+  flex: 0 0 38px;
+  height: 38px;
+  min-height: 38px;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 2px;
+  box-sizing: border-box;
+  background: var(--cmd-navy);
+  overflow: hidden;
+  z-index: 65;
+  user-select: none;
+}
+
+#cmd-repo-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+#cmd-repo-scroll::-webkit-scrollbar { display: none; }
+
+.cmd-repo-pill,
+.cmd-bar-util {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+  padding: 0 10px;
+  background: var(--cmd-surface);
+  color: var(--cmd-text);
+  font: 700 11px/1 ui-monospace, Menlo, Consolas, monospace;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.cmd-repo-pill:hover,
+.cmd-bar-util:hover { filter: brightness(1.22); }
+.cmd-repo-pill.active { background: var(--cmd-green); color: #FFFFFF; }
+.cmd-bar-util.mode-hub { background: var(--cmd-blue); }
+.cmd-bar-util.mode-gh  { background: #37474F; }
+.cmd-bar-util.zen-on   { background: var(--cmd-green); }
+
+#cmd-state-strip {
+  flex: 0 0 24px;
+  height: 24px;
+  min-height: 24px;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 2px 2px 2px;
+  box-sizing: border-box;
+  background: var(--cmd-navy);
+  z-index: 64;
+  user-select: none;
+}
+
+#cmd-state-badge {
+  flex: 0 0 auto;
+  min-width: 108px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--cmd-surface);
+  color: #FFFFFF;
+  font: 800 10px/1 ui-monospace, Menlo, Consolas, monospace;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+#cmd-state-strip[data-state="VOICE_LIVE"] #cmd-state-badge,
+#cmd-state-strip[data-state="VERIFIED"] #cmd-state-badge { background: var(--cmd-green); }
+#cmd-state-strip[data-state="PRIMING"] #cmd-state-badge,
+#cmd-state-strip[data-state="WEB_THINKING"] #cmd-state-badge { background: var(--cmd-blue); }
+#cmd-state-strip[data-state="PATCHING"] #cmd-state-badge,
+#cmd-state-strip[data-state="RETRYING"] #cmd-state-badge { background: var(--cmd-amber); }
+#cmd-state-strip[data-state="HALTED_NEEDS_USER"] #cmd-state-badge { background: var(--cmd-red); }
+
+#cmd-progress-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  position: relative;
+  background: var(--cmd-surface);
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  overflow: hidden;
+  cursor: pointer;
+}
+#cmd-progress-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  background: rgba(46, 125, 50, 0.55);
+  transition: width 0.2s ease;
+  pointer-events: none;
+}
+#cmd-state-strip[data-state="HALTED_NEEDS_USER"] #cmd-progress-fill {
+  width: 100% !important;
+  background: rgba(198, 40, 40, 0.78);
+}
+#cmd-state-strip[data-state="PRIMING"] #cmd-progress-fill,
+#cmd-state-strip[data-state="WEB_THINKING"] #cmd-progress-fill,
+#cmd-state-strip[data-state="PATCHING"] #cmd-progress-fill,
+#cmd-state-strip[data-state="RETRYING"] #cmd-progress-fill {
+  width: 35%;
+  background: rgba(21, 101, 192, 0.75);
+  animation: cmdIndet 1.15s linear infinite;
+}
+#cmd-state-strip[data-state="RETRYING"] #cmd-progress-fill {
+  background: rgba(199, 119, 0, 0.8);
+}
+@keyframes cmdIndet {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
+#cmd-status-text {
+  position: relative;
+  z-index: 1;
+  color: #FFFFFF;
+  font: 600 10px/1 ui-monospace, Menlo, Consolas, monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#cmd-btn-reask-strip {
+  display: none;
+  flex: 0 0 auto;
+  border: 0;
+  padding: 0 8px;
+  background: var(--cmd-amber);
+  color: #FFFFFF;
+  font: 800 10px/1 ui-monospace, Menlo, Consolas, monospace;
+  cursor: pointer;
+}
+#cmd-btn-reask-strip.show { display: inline-flex; align-items: center; }
+
+#cmd-chevron-btn {
+  flex: 0 0 28px;
+  width: 28px;
+  border: 0;
+  background: var(--cmd-surface);
+  color: #FFFFFF;
+  font: 700 11px/1 ui-monospace, monospace;
+  cursor: pointer;
+}
+
+#cmd-log-drawer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 42px;
+  height: 0;
+  max-height: 45vh;
+  background: var(--cmd-navy);
+  color: #FFFFFF;
+  z-index: 2147483500;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: height 0.18s ease;
+  box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.65);
+}
+#cmd-log-drawer.open { height: 45vh; }
+
+#cmd-log-actions {
+  flex: 0 0 32px;
+  height: 32px;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 2px;
+  background: #00021c;
+}
+#cmd-log-actions button {
+  flex: 0 0 auto;
+  border: 0;
+  padding: 0 10px;
+  background: var(--cmd-surface);
+  color: #FFFFFF;
+  font: 800 10px/1 ui-monospace, Menlo, Consolas, monospace;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#cmd-log-actions button:disabled { opacity: 0.35; cursor: default; }
+#cmd-log-actions button.btn-rollback { background: var(--cmd-red); }
+#cmd-log-actions button.btn-retry    { background: var(--cmd-green); }
+#cmd-log-actions button.btn-reask    { background: var(--cmd-amber); }
+#cmd-log-actions .cmd-log-spacer     { flex: 1 1 auto; }
+
+#cmd-log-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 8px;
+  font: 11px/1.45 ui-monospace, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+.cmd-log-line { padding: 2px 0; }
+.cmd-log-line.lvl-OK   { color: #81C784; }
+.cmd-log-line.lvl-WARN { color: #FFD54F; }
+.cmd-log-line.lvl-ERR  { color: #FF8A80; font-weight: 700; }
+.cmd-log-line.lvl-INFO { color: #E3F2FD; }
+
+#cmd-dock {
+  flex: 0 0 42px;
+  height: 42px;
+  min-height: 42px;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 2px;
+  box-sizing: border-box;
+  background: var(--cmd-navy);
+  z-index: 66;
+  user-select: none;
+}
+#cmd-dock button {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--cmd-surface);
+  color: #FFFFFF;
+  font: 800 11px/1 ui-monospace, Menlo, Consolas, monospace;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+#cmd-dock button:hover { filter: brightness(1.18); }
+#cmd-dock #cmd-btn-mic.is-live       { background: var(--cmd-green); }
+#cmd-dock #cmd-btn-mic.is-muted      { background: var(--cmd-amber); }
+#cmd-dock #cmd-btn-mic.is-connecting { background: var(--cmd-blue); }
+#cmd-dock #cmd-btn-payload.is-busy   { background: var(--cmd-blue); }
+#cmd-dock #cmd-btn-logs.has-err      { background: var(--cmd-red); }
+#cmd-dock #cmd-btn-end               { background: var(--cmd-red); }
+
+#cmd-cfg-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483620;
+  background: rgba(0, 2, 24, 0.82);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+#cmd-cfg-modal.open { display: flex; }
+#cmd-cfg-card {
+  width: min(460px, 96vw);
+  background: var(--cmd-navy);
+  color: #FFFFFF;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font: 600 11px/1.4 ui-monospace, Menlo, Consolas, monospace;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.75);
+}
+#cmd-cfg-card label { display: flex; flex-direction: column; gap: 3px; }
+#cmd-cfg-card input,
+#cmd-cfg-card select {
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  background: var(--cmd-surface);
+  color: #FFFFFF;
+  font: 600 11px ui-monospace, Menlo, Consolas, monospace;
+  outline: none;
+}
+#cmd-cfg-card .cfg-row { display: flex; gap: 2px; margin-top: 4px; }
+#cmd-cfg-card .cfg-row button {
+  flex: 1 1 0;
+  height: 32px;
+  border: 0;
+  background: var(--cmd-surface);
+  color: #FFFFFF;
+  font: 800 11px ui-monospace, monospace;
+  cursor: pointer;
+}
+#cmd-cfg-card .cfg-row button.save { background: var(--cmd-green); }

@@ -119,7 +119,7 @@
       window.addEventListener('message', function (e) {
       const d = e.data;
       if (!d || typeof d !== 'object') return;
-      if (window.__botNutsActive === true || window.__uniLoopRepo || window.__apkLoopRepo) return;
+      if (window.__hubLoopActive === true || window.__botNutsActive === true || window.__uniLoopRepo || window.__apkLoopRepo) return;
       if (!paneFromSource(e.source)) return;
       if (d.aiStreaming === true) {
         if (devNuts && devNutsTimer) {

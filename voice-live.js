@@ -162,6 +162,35 @@
           required: ['prompt']
         }
       },
+      /* EXTOS_CMD_CENTER_V1_TOOLS */
+      {
+        name: 'update_draft_prompt',
+        description: 'Sync a live draft preview of the coding prompt into the Gemini Web input box without clicking Send.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            draft_text: {
+              type: 'STRING',
+              description: 'Clean English coding prompt draft.'
+            }
+          },
+          required: ['draft_text']
+        }
+      },
+      {
+        name: 'execute_payload',
+        description: 'Fire the finalized coding prompt to Gemini Web and start closed-loop patching. ONLY call after explicit user confirmation ("click payload", "fire payload", "send payload").',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            final_prompt: {
+              type: 'STRING',
+              description: 'The finalized English coding prompt.'
+            }
+          },
+          required: ['final_prompt']
+        }
+      },
       {
         name: 'trigger_payload',
         description: 'Click the Payload button to start the patching loop. Only call this after the user explicitly asks to click payload, send it, or start patching.',
@@ -818,20 +847,36 @@
         } else {
           resObj = { ok: false, error: 'ExtNeuralPipeline not loaded yet in js/dev-engine.js', normalized_request: normalizedReq, telemetry: snapshot };
         }
-      } else if (fc.name === 'set_prompt') {
-        var txt = normalizeDomainSpeech(String(args.prompt || '').trim());
+      /* EXTOS_CMD_CENTER_V1_HANDLER */
+      } else if (fc.name === 'set_prompt' || fc.name === 'update_draft_prompt') {
+        var txt = normalizeDomainSpeech(String(args.prompt || args.draft_text || '').trim());
         if (txt) {
-          if (hooks && hooks.writePrompt) hooks.writePrompt(activeTarget, txt); var _apkIn = document.getElementById('apk-cmd-input'); if (_apkIn) _apkIn.value = txt;
-          log('VOICE-LIVE', 'set_prompt -> ' + txt);
+          if (hooks && hooks.writePrompt) hooks.writePrompt(activeTarget, txt);
+          if (window.PatchOrchestrator && typeof window.PatchOrchestrator.onDraftPrompt === 'function') {
+            window.PatchOrchestrator.onDraftPrompt(txt);
+          }
+          var _apkIn = document.getElementById('apk-cmd-input'); if (_apkIn) _apkIn.value = txt;
+          log('VOICE-LIVE', fc.name + ' -> ' + txt);
           resObj = { ok: true, written: true, prompt: txt };
         } else {
           resObj = { ok: false, error: 'Empty prompt' };
         }
-      } else if (fc.name === 'trigger_payload') {
-        var optPrompt = normalizeDomainSpeech(String(args.prompt || '').trim());
-        var _apkDock = document.getElementById('apk-dock'); var _apkPay = document.getElementById('apk-btn-payload'); var _apkIn2 = document.getElementById('apk-cmd-input'); if (_apkDock && _apkDock.classList.contains('apk-mode') && _apkPay) { if (optPrompt && _apkIn2) _apkIn2.value = optPrompt; _apkPay.click(); } else if (hooks && hooks.triggerPayload) { hooks.triggerPayload(activeTarget, optPrompt); }
-        log('VOICE-LIVE', 'trigger_payload' + (optPrompt ? ' -> ' + optPrompt : ''));
-        resObj = { ok: true, payloadClicked: true };
+      } else if (fc.name === 'trigger_payload' || fc.name === 'execute_payload') {
+        var optPrompt = normalizeDomainSpeech(String(args.final_prompt || args.prompt || '').trim());
+        muted = true;
+        paintHud();
+        try { window.dispatchEvent(new CustomEvent('extos-voice-state', { detail: { state: state, muted: true } })); } catch (eM) {}
+        var _apkDock = document.getElementById('apk-dock'); var _apkPay = document.getElementById('apk-btn-payload'); var _apkIn2 = document.getElementById('apk-cmd-input');
+        if (_apkDock && _apkDock.classList.contains('apk-mode') && _apkPay) {
+          if (optPrompt && _apkIn2) _apkIn2.value = optPrompt;
+          _apkPay.click();
+        } else if (window.PatchOrchestrator && typeof window.PatchOrchestrator.executePayload === 'function') {
+          window.PatchOrchestrator.executePayload(optPrompt);
+        } else if (hooks && hooks.triggerPayload) {
+          hooks.triggerPayload(activeTarget, optPrompt);
+        }
+        log('VOICE-LIVE', fc.name + (optPrompt ? ' -> ' + optPrompt : ''));
+        resObj = { ok: true, payloadClicked: true, micPaused: true };
       } else {
         resObj = { ok: false, error: 'Unknown function ' + fc.name };
       }
@@ -1089,10 +1134,48 @@
     start(targetPaneKey);
   }
 
+  /* EXTOS_CMD_CENTER_V1_API */
+  function pauseMic() {
+    muted = true;
+    paintHud();
+    try { window.dispatchEvent(new CustomEvent('extos-voice-state', { detail: { state: state, muted: true } })); } catch (e) {}
+  }
+  function resumeMic() {
+    if (state === 'idle') { start(activeTarget); return; }
+    muted = false;
+    paintHud();
+    try { window.dispatchEvent(new CustomEvent('extos-voice-state', { detail: { state: state, muted: false } })); } catch (e) {}
+  }
+  function ensureStarted(targetKey) {
+    if (targetKey) activeTarget = targetKey;
+    if (state === 'idle') { start(activeTarget); return; }
+    if (muted) resumeMic();
+  }
+  function notifyRepoChanged(repoName) {
+    var clean = String(repoName || '').trim();
+    if (!clean) return;
+    if (ws && ws.readyState === WebSocket.OPEN && setupDone) {
+      try {
+        ws.send(JSON.stringify({
+          clientContent: {
+            turns: [{ role: 'user', parts: [{ text: '[CONTEXT UPDATE] Active target repository is now ' + clean + '. Align all prompt drafting and tool calls to ' + clean + '. Do not speak unless asked.' }] }],
+            turnComplete: false
+          }
+        }));
+      } catch (e) {}
+    }
+  }
+
   window.ExtGeminiLive = {
     init: function (h) { hooks = h; adoptMicButton(); paintHud(); },
     toggle: toggle,
+    start: start,
     stop: stop,
+    pauseMic: pauseMic,
+    resumeMic: resumeMic,
+    isMuted: function () { return muted; },
+    ensureStarted: ensureStarted,
+    notifyRepoChanged: notifyRepoChanged,
     updateKey: promptUpdateKey,
     getState: function () { return state; },
     normalizeDomainSpeech: normalizeDomainSpeech,

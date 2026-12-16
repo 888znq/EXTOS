@@ -1419,9 +1419,10 @@
     return codes.length ? codes.join('\n' + TOK_BLOCK + '\n') : reply;
   }
 
-  function processUniReply(d, fromDebounce) {
-    if (!d || typeof d !== 'object' || loopState.busy) return;
-    if (window.__apkLoopRepo || window.__botNutsActive === true) return;
+/* EXTOS_CMD_CENTER_V1_GUARD */
+function processUniReply(d, fromDebounce) {
+  if (!d || typeof d !== 'object' || loopState.busy) return;
+  if (window.__hubLoopActive === true || window.__apkLoopRepo || window.__botNutsActive === true) return;
 
     var activeRepoId = window.__uniLoopRepo || '';
     var fallbackRec = null;
@@ -1484,10 +1485,11 @@
     }
   }
 
-  window.addEventListener('message', function (e) {
-    var d = e.data;
-    if (!d || typeof d !== 'object') return;
-    if (window.__apkLoopRepo || window.__botNutsActive === true) return;
+/* EXTOS_CMD_CENTER_V1_MSG_GUARD */
+window.addEventListener('message', function (e) {
+  var d = e.data;
+  if (!d || typeof d !== 'object') return;
+  if (window.__hubLoopActive === true || window.__apkLoopRepo || window.__botNutsActive === true) return;
 
     var activeRepoId = window.__uniLoopRepo || '';
     if (activeRepoId && typeof d.aiError === 'string' && d.aiError) {
