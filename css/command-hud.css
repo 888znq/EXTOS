@@ -805,3 +805,25 @@ body.cmd-hud-ready #apk-dock {
 #cmd-err-banner {
   bottom: 26px !important;
 }
+
+/* Visually disable EXTOS Event Flash overlay while preserving underlying event logic */
+[id*="event-flash" i],
+[id*="event_flash" i],
+[id*="eventflash" i],
+[id*="extos-flash" i],
+[id*="extos_flash" i],
+[id*="extos-event" i],
+[id*="extos_event" i],
+[class*="event-flash" i],
+[class*="event_flash" i],
+[class*="extos-flash" i],
+[class*="extos-event" i],
+html body [data-extos-event-flash-hidden="1"],
+html > [data-extos-event-flash-hidden="1"] {
+  display: none !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  animation: none !important;
+  transition: none !important;
+  pointer-events: none !important;
+}

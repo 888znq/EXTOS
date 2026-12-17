@@ -2481,6 +2481,173 @@
     };
   })();
 
+  /* EXTOS_EVENT_FLASH_SUPPRESSOR_V1 - Visually disable EXTOS EVENT flash overlay while preserving all event logic */
+  (function disableEventFlashUi() {
+    var EVENT_TEXT_RE = /\bEXTOS\s*[•·\u2022\u00B7|]\s*EVENT\b/i;
+    var FLASH_ID_CLS_RE = /(?:event[-_]?flash|extos[-_]?flash|extos[-_]?event|edge[-_]?flash|screen[-_]?flash|flash[-_]?vignette|vignette[-_]?flash|pulse[-_]?overlay|glow[-_]?overlay)/i;
+    var BODY_FLASH_CLS_RE = /(?:event[-_]?flash|extos[-_]?flash|screen[-_]?flash|edge[-_]?flash)/i;
+    var PROTECTED_ID_RE = /^(?:frame|panesWrapper|viewTop|viewBottom|tabBar|taskbarMain|devBottomBar|ext-voice-bar|apk-dock|warpBgCanvas|cmd-|ls-|extos-tab)/i;
+    var SKIP_TAGS = { SCRIPT: 1, STYLE: 1, LINK: 1, META: 1, TITLE: 1, HEAD: 1, HTML: 1, BODY: 1, IFRAME: 1, CANVAS: 1, SVG: 1 };
+
+    function isProtected(el) {
+      if (!el || el.nodeType !== 1) return true;
+      if (SKIP_TAGS[el.tagName]) return true;
+      if (el.id && PROTECTED_ID_RE.test(el.id)) return true;
+      return false;
+    }
+
+    function containsProtected(el) {
+      if (!el || el.nodeType !== 1) return true;
+      if (isProtected(el)) return true;
+      if (el.querySelector && el.querySelector('#frame, #panesWrapper, #cmd-dock, #ls-overlay, #extos-tabs-overlay')) return true;
+      return false;
+    }
+
+    function getOverlayRoot(el) {
+      var cur = el;
+      var root = null;
+      var frame = document.getElementById('frame');
+      while (cur && cur.nodeType === 1) {
+        if (cur === document.body || cur === document.documentElement || cur === frame) break;
+        if (!containsProtected(cur)) root = cur;
+        cur = cur.parentElement;
+      }
+      return root;
+    }
+
+    function hideNode(el) {
+      if (!el || el.nodeType !== 1 || containsProtected(el)) return;
+      if (el.getAttribute('data-extos-event-flash-hidden') !== '1') {
+        el.setAttribute('data-extos-event-flash-hidden', '1');
+      }
+      if (el.style && (el.style.getPropertyValue('display') !== 'none' || el.style.getPropertyPriority('display') !== 'important')) {
+        el.style.setProperty('display', 'none', 'important');
+        el.style.setProperty('opacity', '0', 'important');
+        el.style.setProperty('visibility', 'hidden', 'important');
+        el.style.setProperty('animation', 'none', 'important');
+        el.style.setProperty('pointer-events', 'none', 'important');
+      }
+    }
+
+    function isFullscreenVignetteOverlay(el, strictCyan) {
+      if (!el || el.nodeType !== 1 || containsProtected(el)) return false;
+      if ((el.textContent || '').trim()) return false;
+      var cs;
+      try { cs = window.getComputedStyle(el); } catch (e) { return false; }
+      if (!cs || cs.position !== 'fixed' || cs.pointerEvents !== 'none') return false;
+      var r = el.getBoundingClientRect();
+      if (r.width < window.innerWidth * 0.9 || r.height < window.innerHeight * 0.9) return false;
+      var hasFx = (cs.boxShadow && cs.boxShadow !== 'none') ||
+        (cs.backgroundImage && cs.backgroundImage !== 'none') ||
+        (cs.animationName && cs.animationName !== 'none') ||
+        (cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent');
+      if (!hasFx) return false;
+      if (!strictCyan) return true;
+      var blob = (cs.boxShadow || '') + ' ' + (cs.backgroundImage || '') + ' ' + (cs.borderColor || '');
+      return /radial-gradient|rgba?\(\s*0\s*,\s*(?:1[89]\d|2\d\d)\s*,\s*2\d\d|rgba?\(\s*56\s*,\s*189\s*,\s*248|cyan/i.test(blob);
+    }
+
+    function hideSiblingVignettes() {
+      var containers = [document.body, document.documentElement, document.getElementById('frame')];
+      for (var c = 0; c < containers.length; c++) {
+        var parent = containers[c];
+        if (!parent || !parent.children) continue;
+        for (var i = 0; i < parent.children.length; i++) {
+          if (isFullscreenVignetteOverlay(parent.children[i], false)) hideNode(parent.children[i]);
+        }
+      }
+    }
+
+    function matchesFlashEl(el) {
+      if (!el || el.nodeType !== 1 || isProtected(el)) return false;
+      var idCls = (el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '');
+      if (idCls.trim() && FLASH_ID_CLS_RE.test(idCls)) return true;
+      var txt = el.textContent || '';
+      if (txt.length <= 400 && EVENT_TEXT_RE.test(txt)) return true;
+      if (el.shadowRoot && EVENT_TEXT_RE.test(el.shadowRoot.textContent || '')) return true;
+      return false;
+    }
+
+    function inspectNode(node) {
+      if (!node) return;
+      var el = node.nodeType === 1 ? node : node.parentElement;
+      if (!el || el.nodeType !== 1) return;
+      if (el.getAttribute('data-extos-event-flash-hidden') === '1') {
+        hideNode(el);
+        return;
+      }
+      if (el.closest && el.closest('#panesWrapper, #tabBar, #taskbarMain, #cmd-dock, #cmd-log-drawer, #cmd-err-banner, #cmd-cfg-modal, #cmd-hc-popover, #ls-overlay, #extos-tabs-overlay')) {
+        return;
+      }
+      var root = getOverlayRoot(el);
+      if (matchesFlashEl(el) || (root && matchesFlashEl(root))) {
+        if (root) hideNode(root);
+        hideSiblingVignettes();
+        return;
+      }
+      if (root && isFullscreenVignetteOverlay(root, true)) {
+        hideNode(root);
+        return;
+      }
+      if (el.querySelectorAll && !containsProtected(el)) {
+        var kids = el.querySelectorAll('*');
+        for (var i = 0; i < kids.length; i++) {
+          if (matchesFlashEl(kids[i])) {
+            var kr = getOverlayRoot(kids[i]);
+            if (kr) hideNode(kr);
+            hideSiblingVignettes();
+            return;
+          }
+        }
+      }
+    }
+
+    function stripBodyFlashClasses() {
+      [document.documentElement, document.body].forEach(function (target) {
+        if (!target || !target.classList) return;
+        Array.prototype.slice.call(target.classList).forEach(function (cls) {
+          if (BODY_FLASH_CLS_RE.test(cls)) target.classList.remove(cls);
+        });
+      });
+    }
+
+    function scanTopLevel() {
+      stripBodyFlashClasses();
+      var containers = [document.body, document.documentElement, document.getElementById('frame')];
+      for (var c = 0; c < containers.length; c++) {
+        var parent = containers[c];
+        if (!parent || !parent.children) continue;
+        for (var i = 0; i < parent.children.length; i++) inspectNode(parent.children[i]);
+      }
+    }
+
+    if (typeof MutationObserver === 'function' && document.documentElement) {
+      var obs = new MutationObserver(function (muts) {
+        for (var i = 0; i < muts.length; i++) {
+          var m = muts[i];
+          if (m.type === 'attributes') {
+            if (m.target === document.body || m.target === document.documentElement) stripBodyFlashClasses();
+            else inspectNode(m.target);
+          } else if (m.type === 'characterData') {
+            inspectNode(m.target);
+          } else if (m.type === 'childList' && m.addedNodes && m.addedNodes.length) {
+            for (var j = 0; j < m.addedNodes.length; j++) inspectNode(m.addedNodes[j]);
+          }
+        }
+      });
+      obs.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['class', 'style']
+      });
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scanTopLevel);
+    scanTopLevel();
+  })();
+
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountHud);
   else mountHud();
 })();
