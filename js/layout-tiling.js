@@ -818,6 +818,7 @@
         dividerEls[i]._dv = null;
         dividerEls[i].style.display = 'none';
       }
+      syncOrientBtnIcon();
       if (uiReady) {
         refreshAllChrome();
         if (mgrIsOpen() && mgr.pane && vis.indexOf(mgr.pane.key) < 0) closeManager();
@@ -1271,16 +1272,37 @@
         orientBtn.setAttribute('aria-expanded', 'true');
       }
     }
-    function toggleTileMenu(e) {
+    function syncOrientBtnIcon() {
+      const btn = document.getElementById('orientBtn');
+      if (!btn || !state || !state.layout) return;
+      const root = state.layout;
+      const isHoriz = !isLeaf(root) && root.d === 'c';
+      btn.dataset.orient = isHoriz ? 'horizontal' : 'vertical';
+      btn.removeAttribute('aria-haspopup');
+      btn.removeAttribute('aria-expanded');
+      if (isHoriz) {
+        btn.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 8h12"/></svg>';
+        btn.title = 'Horizontal split (top & bottom) — click for vertical split';
+        btn.setAttribute('aria-label', 'Horizontal split, switch to vertical');
+      } else {
+        btn.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M8 2.5v11"/></svg>';
+        btn.title = 'Vertical split (side by side) — click for horizontal split';
+        btn.setAttribute('aria-label', 'Vertical split, switch to horizontal');
+      }
+    }
+    function toggleSplitOrientation(e) {
       if (e) e.preventDefault();
-      if (tileMenu) closeTileMenu();
-      else openTileMenu();
+      closeTileMenu();
+      const root = state.layout;
+      const next = isLeaf(root) ? (isPortrait() ? 'rows' : 'cols') : (root.d === 'c' ? 'cols' : 'rows');
+      applyPreset(next);
     }
     if (orientBtn) {
-      orientBtn.addEventListener('click', toggleTileMenu);
+      orientBtn.addEventListener('click', toggleSplitOrientation);
       orientBtn.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter' || e.key === ' ') toggleTileMenu(e);
+        if (e.key === 'Enter' || e.key === ' ') toggleSplitOrientation(e);
       });
+      syncOrientBtnIcon();
     }
     document.addEventListener(
       'pointerdown',

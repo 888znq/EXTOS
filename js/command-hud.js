@@ -968,18 +968,17 @@
       }
     });
 
-    /* Move the split & fullscreen controls (same nodes, same listeners) into the bottom bar */
+    /* Move the orientation toggle & fullscreen controls (same nodes, same listeners) into the bottom bar */
     (function relocateSplitControls() {
       if (!document.body.classList.contains('ui-lite')) return;
       var tries = 0;
       (function tick() {
-        var sb = document.getElementById('splitBtn');
         var ob = document.getElementById('orientBtn');
         var fsb = document.querySelector('.fs-btn');
-        [sb, ob, fsb].forEach(function (n) {
+        [ob, fsb].forEach(function (n) {
           if (n && n.parentNode !== ui.dock) ui.dock.insertBefore(n, ui.payloadBtn);
         });
-        if ((++tries < 15) || ((!sb || !ob || !fsb) && tries < 40)) setTimeout(tick, 400);
+        if ((++tries < 15) || ((!ob || !fsb) && tries < 40)) setTimeout(tick, 400);
       })();
       setTimeout(function () { try { window.dispatchEvent(new Event('resize')); } catch (e) {} }, 40);
     })();
