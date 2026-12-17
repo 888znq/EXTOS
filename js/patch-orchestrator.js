@@ -543,18 +543,29 @@
 
   function parsePullRequest(rawText) {
     var raw = String(rawText || '').replace(/\r\n/g, '\n');
-    if (raw.indexOf('[EXTOS INTERNAL SLICE') >= 0) return { ok: false, specs: [] };
+    if (raw.indexOf('[EXTOS INTERNAL SLICE') >= 0 || raw.indexOf('PATCHING SESSION INIT') >= 0) return { ok: false, specs: [] };
     if (raw.indexOf(TOK_PULL) < 0) return { ok: false, specs: [] };
-    var startRe = new RegExp('^[ \\t]*' + TOK_PULL + '[ \\t]*$', 'm');
+    var startRe = new RegExp('^[ \\t]*' + TOK_PULL + '[ \\t]*$', 'gm');
     var endRe   = new RegExp('^[ \\t]*' + TOK_END_PULL + '[ \\t]*$', 'm');
-    var sm = startRe.exec(raw);
-    if (!sm) return { ok: false, specs: [] };
-    var after = raw.slice(sm.index + sm[0].length);
-    var em = endRe.exec(after);
-    var body = em ? after.slice(0, em.index) : after;
-    var hasExplicitEnd = !!em;
+    var bodies = [];
+    var hasExplicitEnd = false;
+    var sm;
+    while ((sm = startRe.exec(raw)) !== null) {
+      var after = raw.slice(sm.index + sm[0].length);
+      var em = endRe.exec(after);
+      if (em) {
+        bodies.push(after.slice(0, em.index));
+        hasExplicitEnd = true;
+        startRe.lastIndex = sm.index + sm[0].length + em.index + em[0].length;
+      } else {
+        bodies.push(after);
+        hasExplicitEnd = false;
+        break;
+      }
+    }
+    if (!bodies.length) return { ok: false, specs: [] };
 
-    var lines = body.split('\n');
+    var lines = bodies.join('\n').split('\n');
     var specs = [];
     for (var i = 0; i < lines.length; i++) {
       var ln = lines[i].trim().replace(/^[-*]\s+/, '').replace(/^`|`$/g, '').trim();
@@ -772,6 +783,7 @@ var state = 'IDLE';
   var sentSlices = {};
   var pullHopCount = 0;
   var pullTurnCounter = 0;
+  var lastPullAt = 0;
 
   function perfNow() {
     return (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
@@ -1100,7 +1112,7 @@ var state = 'IDLE';
     return lines.join('\n');
   }
 
-  async function pullRepo(repoName) {
+  async function pullRepo(repoName, requireFull) {
     var U = window.UniversalRepo;
     if (!U) throw new Error('repo registry not loaded');
     var find = function () {
@@ -1109,10 +1121,18 @@ var state = 'IDLE';
     var rec = find();
     if (!rec) { await U.syncRegistry(true); rec = find(); }
     if (!rec) throw new Error(repoName + ' is not in the repo registry');
-    /* BARE_METAL_L1_PULL_V1: Read from L1 RAM / IndexedDB in 0-5ms; hit network only on cold miss */
-    var cached = (typeof U.getCachedFiles === 'function') ? U.getCachedFiles(rec.id) : null;
-    if ((!cached || !Object.keys(cached).length) && typeof U.ensureRepoLoaded === 'function') {
-      cached = await U.ensureRepoLoaded(rec.id);
+    /* BARE_METAL_L1_PULL_V1: Merge IndexedDB before RAM read; sync full tree on Turn 1 if not yet full */
+    var cached = (typeof U.ensureRepoLoaded === 'function')
+      ? await U.ensureRepoLoaded(rec.id)
+      : ((typeof U.getCachedFiles === 'function') ? U.getCachedFiles(rec.id) : null);
+    var isFull = (typeof U.isFullySynced === 'function') ? U.isFullySynced(rec.id) : false;
+    if (requireFull && !isFull) {
+      try {
+        cached = (await U.syncRepo(rec.id, false)) || cached;
+      } catch (syncErr) {
+        if (!cached || !Object.keys(cached).length) throw syncErr;
+        addLog('WARN', 'Full tree sync skipped (using cache): ' + String((syncErr && syncErr.message) || syncErr));
+      }
     }
     var paths = cached ? Object.keys(cached).sort() : [];
     if (paths.length) return { rec: rec, paths: paths, ws: cached };
@@ -1166,7 +1186,7 @@ var state = 'IDLE';
     setState('PRIMING', 'Mapping ' + activeRepo, 25);
     var seq = ++primeSeq, repo = activeRepo;
     primeSent = false;
-    pullRepo(repo).then(function (p) {
+    pullRepo(repo, true).then(function (p) {
       if (seq !== primeSeq || state !== 'PRIMING') return;
       var promptTxt = buildFirstContextPrompt(repo, p.paths, p.ws);
       addLog('OK', 'MAP ' + repo + ': ' + p.paths.length + ' files (' + promptTxt.length + 'c)');
@@ -1322,16 +1342,21 @@ var state = 'IDLE';
   async function handleInternalPull(pullReq, rawSig, fromManualPassive) {
     if (busy) return;
     if (rawSig === lastPullSig) return;
-    lastPullSig = rawSig;
     busy = true;
     try {
+      if (fromManualPassive && lastPullAt && (Date.now() - lastPullAt > 90000)) {
+        pullHopCount = 0;
+      }
       pullHopCount++;
       var repo = activeRepo;
       if (pullHopCount > MAX_PULL_HOPS) {
         addLog('WARN', 'Pull hop cap (' + MAX_PULL_HOPS + ') reached — requesting final patch');
         var capMsg = '[EXTOS INTERNAL SLICE CAP] Maximum pull hops (' + MAX_PULL_HOPS + ') reached for this task. Produce the final patch now using the code already in chat (==== ' + 'FILE: <path> ====, OLD, ' + TOK_SPLIT + ', NEW, ' + TOK_END_PATCH + ').';
         lastProcessedSig = '';
-        if (!postToGemini({ sendToAI: capMsg, nuts: false, hubWatch: true, modelTier: lastRoute.tier, preferredModel: lastRoute.model })) {
+        if (postToGemini({ sendToAI: capMsg, nuts: false, hubWatch: true, modelTier: lastRoute.tier, preferredModel: lastRoute.model })) {
+          lastPullSig = rawSig;
+          lastPullAt = Date.now();
+        } else if (!fromManualPassive) {
           halt('AI pane unreachable');
         }
         return;
@@ -1369,7 +1394,11 @@ var state = 'IDLE';
 
       lastProcessedSig = '';
       if (!fromManualPassive) beginStreamSession(repo, runId);
-      if (!postToGemini({ sendToAI: replyMsg, nuts: false, hubWatch: !fromManualPassive, modelTier: lastRoute.tier, preferredModel: lastRoute.model })) {
+      if (postToGemini({ sendToAI: replyMsg, nuts: false, hubWatch: true, modelTier: lastRoute.tier, preferredModel: lastRoute.model })) {
+        lastPullSig = rawSig;
+        lastPullAt = Date.now();
+      } else {
+        addLog('WARN', 'Internal pull reply skipped: AI pane unreachable');
         if (!fromManualPassive) halt('AI pane unreachable');
       }
     } catch (err) {

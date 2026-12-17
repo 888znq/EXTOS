@@ -30,6 +30,8 @@
   var repoShas = {};
   var promptsByRepo = {};
   var syncingRepo = {};
+  var dbHydrated = {};
+  var fullSynced = {};
   var sessionPrefixCache = {};
   var PREFIX_OVERLAY_MAX_FILES = 10;
   var PREFIX_OVERLAY_MAX_RATIO = 0.15;
@@ -83,6 +85,7 @@
     if (window.__hubHoldUntil && Date.now() < window.__hubHoldUntil) return true;
     if (window.__apkLoopRepo) return true;
     if (window.__botNutsActive === true) return true;
+    if (!window.__uniLoopRepo && window.PatchOrchestrator && document.body && document.body.classList.contains('cmd-hud-ready')) return true;
     return false;
   }
 
@@ -751,14 +754,15 @@
   }
 
   async function ensureRepoLoaded(repoId) {
-    if (!repoFiles[repoId]) {
-      repoFiles[repoId] = {};
-      repoShas[repoId] = {};
+    if (!repoFiles[repoId]) repoFiles[repoId] = {};
+    if (!repoShas[repoId]) repoShas[repoId] = {};
+    if (!dbHydrated[repoId]) {
       var rows = await dbLoadRepo(repoId);
       rows.forEach(function (r) {
-        repoFiles[repoId][r.path] = r.content;
-        repoShas[repoId][r.path] = r.sha;
+        if (!(r.path in repoFiles[repoId])) repoFiles[repoId][r.path] = r.content;
+        if (!(r.path in repoShas[repoId]) && r.sha) repoShas[repoId][r.path] = r.sha;
       });
+      dbHydrated[repoId] = true;
     }
     return repoFiles[repoId];
   }
@@ -766,52 +770,55 @@
   async function syncRepo(repoId, showFlash) {
     var rec = resolveTarget(repoId);
     if (!rec) throw new Error('Unknown repo: ' + repoId);
-    if (syncingRepo[rec.id]) return repoFiles[rec.id] || {};
-    syncingRepo[rec.id] = true;
-    try {
-      await ensureRepoLoaded(rec.id);
-      if (showFlash) flash(rec.name, 'Syncing latest files from GitHub...', 'info', 1800);
-      var treeData = await ghFetch('/repos/' + rec.id + '/git/trees/' + encodeURIComponent(rec.branch) + '?recursive=1');
-      var tree = (treeData && Array.isArray(treeData.tree)) ? treeData.tree : [];
-      var wanted = {};
-      var toFetch = [];
-      for (var i = 0; i < tree.length; i++) {
-        var it = tree[i];
-        if (!it || it.type !== 'blob' || !it.path || !it.sha) continue;
-        if (SKIP_PATH.test(it.path) || !TEXT_EXT.test(it.path)) continue;
-        if (typeof it.size === 'number' && it.size > 600000) continue;
-        wanted[it.path] = it.sha;
-        if (repoShas[rec.id][it.path] !== it.sha || typeof repoFiles[rec.id][it.path] !== 'string') {
-          toFetch.push(it);
+    if (syncingRepo[rec.id]) return syncingRepo[rec.id];
+    syncingRepo[rec.id] = (async function () {
+      try {
+        await ensureRepoLoaded(rec.id);
+        if (showFlash) flash(rec.name, 'Syncing latest files from GitHub...', 'info', 1800);
+        var treeData = await ghFetch('/repos/' + rec.id + '/git/trees/' + encodeURIComponent(rec.branch) + '?recursive=1');
+        var tree = (treeData && Array.isArray(treeData.tree)) ? treeData.tree : [];
+        var wanted = {};
+        var toFetch = [];
+        for (var i = 0; i < tree.length; i++) {
+          var it = tree[i];
+          if (!it || it.type !== 'blob' || !it.path || !it.sha) continue;
+          if (SKIP_PATH.test(it.path) || !TEXT_EXT.test(it.path)) continue;
+          if (typeof it.size === 'number' && it.size > 600000) continue;
+          wanted[it.path] = it.sha;
+          if (repoShas[rec.id][it.path] !== it.sha || typeof repoFiles[rec.id][it.path] !== 'string') {
+            toFetch.push(it);
+          }
         }
-      }
-      var curPaths = Object.keys(repoFiles[rec.id]);
-      for (var j = 0; j < curPaths.length; j++) {
-        if (!wanted[curPaths[j]]) {
-          delete repoFiles[rec.id][curPaths[j]];
-          delete repoShas[rec.id][curPaths[j]];
-          recordOverlayMutation(rec.id, curPaths[j], null);
-          await dbDelFile(rec.id, curPaths[j]);
+        var curPaths = Object.keys(repoFiles[rec.id]);
+        for (var j = 0; j < curPaths.length; j++) {
+          if (!wanted[curPaths[j]]) {
+            delete repoFiles[rec.id][curPaths[j]];
+            delete repoShas[rec.id][curPaths[j]];
+            recordOverlayMutation(rec.id, curPaths[j], null);
+            await dbDelFile(rec.id, curPaths[j]);
+          }
         }
+        for (var k = 0; k < toFetch.length; k += 6) {
+          var chunk = toFetch.slice(k, k + 6);
+          await Promise.all(chunk.map(async function (b) {
+            var blob = await ghFetch('/repos/' + rec.id + '/git/blobs/' + b.sha);
+            var text = b64ToUtf8(blob.content || '').replace(/\r\n/g, '\n');
+            repoFiles[rec.id][b.path] = text;
+            repoShas[rec.id][b.path] = b.sha;
+            recordOverlayMutation(rec.id, b.path, text);
+            await dbPutFile(rec.id, b.path, b.sha, text);
+          }));
+        }
+        fullSynced[rec.id] = true;
+        if (showFlash) {
+          flash(rec.name, Object.keys(repoFiles[rec.id]).length + ' files ready (' + toFetch.length + ' updated)', 'ok', 1800);
+        }
+        return repoFiles[rec.id];
+      } finally {
+        delete syncingRepo[rec.id];
       }
-      for (var k = 0; k < toFetch.length; k += 6) {
-        var chunk = toFetch.slice(k, k + 6);
-        await Promise.all(chunk.map(async function (b) {
-          var blob = await ghFetch('/repos/' + rec.id + '/git/blobs/' + b.sha);
-          var text = b64ToUtf8(blob.content || '').replace(/\r\n/g, '\n');
-          repoFiles[rec.id][b.path] = text;
-          repoShas[rec.id][b.path] = b.sha;
-          recordOverlayMutation(rec.id, b.path, text);
-          await dbPutFile(rec.id, b.path, b.sha, text);
-        }));
-      }
-      if (showFlash) {
-        flash(rec.name, Object.keys(repoFiles[rec.id]).length + ' files ready (' + toFetch.length + ' updated)', 'ok', 1800);
-      }
-      return repoFiles[rec.id];
-    } finally {
-      syncingRepo[rec.id] = false;
-    }
+    })();
+    return syncingRepo[rec.id];
   }
 
   function extractSymbols(path, text) {
@@ -2810,6 +2817,10 @@
       return (rec && repoFiles[rec.id]) ? repoFiles[rec.id] : null;
     },
     ensureRepoLoaded: ensureRepoLoaded,
+    isFullySynced: function (repoId) {
+      var rec = resolveTarget(repoId);
+      return !!(rec && fullSynced[rec.id]);
+    },
     applyHotDelta: function (repoId, upserts, deletes) {
       var rec = resolveTarget(repoId);
       if (!rec) return;

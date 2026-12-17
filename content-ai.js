@@ -306,7 +306,9 @@
       if (!text) return false;
       return text.indexOf('DIRECT MODULAR FILE MODE (NO INDEXING') >= 0 ||
         text.indexOf('The 11 Surgery Scenarios You Must Handle:') >= 0 ||
-        text.indexOf('DIRECT MODULAR CODE (') >= 0;
+        text.indexOf('DIRECT MODULAR CODE (') >= 0 ||
+        text.indexOf('PATCHING SESSION INIT (MAP->SLICE->PATCH') >= 0 ||
+        text.indexOf('[EXTOS INTERNAL SLICE') >= 0;
     }
 
     function isButtonEnabled(b) {
@@ -487,6 +489,10 @@
       return !!s && (s.indexOf('===SPLIT===') >= 0 || s.indexOf('==== FILE:') >= 0);
     }
 
+    function hasPullMarkers(s) {
+      return !!s && (s.indexOf('===PULL===') >= 0 || s.indexOf('===END_PULL===') >= 0);
+    }
+
     function buildSnapshot() {
       var input = findInput();
       var els = collectReplyNodes(input);
@@ -495,13 +501,16 @@
       var codes = el ? collectCodesFromRoot(el, input) : [];
       // Artifact / side-panel / non-standard chat fallback: scan document code blocks if reply has no patch code
       var hasPatchCode = false;
+      var hasPullCode = false;
       var i;
       for (i = 0; i < codes.length; i++) {
-        if (hasPatchMarkers(codes[i])) { hasPatchCode = true; break; }
+        if (hasPatchMarkers(codes[i])) hasPatchCode = true;
+        if (hasPullMarkers(codes[i])) hasPullCode = true;
       }
+      var hasPull = hasPullCode || hasPullMarkers(text);
       /* NO_STALE_PREV_TURN_FALLBACK */
       var replyHasFileReq = /(?:(?:^|[^A-Za-z0-9_])@[A-Za-z0-9_./-]{2,}|\bpart[ _-]?\d+\b|\b(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.(?:js|mjs|cjs|ts|tsx|jsx|css|html|htm|json|xml|kt|java|gradle|kts|py|yml|yaml|md|txt|sh|ps1|bat|properties)\b|\b[A-Za-z0-9_.-]+\.(?:js|mjs|cjs|ts|tsx|jsx|css|html|json|xml|kt|java|gradle|kts|py)\b)/i.test(text || '');
-      if (!hasPatchCode && !replyHasFileReq) {
+      if (!hasPatchCode && !replyHasFileReq && !hasPull) {
         if (!el || !text.trim()) {
           var docCodes = collectCodesFromRoot(document.body || document.documentElement, input);
           if (docCodes.length) {
@@ -547,7 +556,8 @@
         text: text,
         codes: codes,
         sig: sig,
-        hasPatch: hasPatchCode || hasPatchMarkers(text)
+        hasPatch: hasPatchCode || hasPatchMarkers(text),
+        hasPull: hasPull
       };
     }
 
@@ -723,15 +733,18 @@
         idleSig = '';
         changes.push(now);
         changes = changes.filter(function (t) { return now - t < 2500; });
-        if (snap.hasPatch || hasFileTags || snap.codes.length > 0 || changes.length >= 2 || !!stopEl) {
+        if (snap.hasPatch || snap.hasPull || hasFileTags || snap.codes.length > 0 || changes.length >= 2 || !!stopEl) {
           wasGen = true;
         }
       } else {
         changes = changes.filter(function (t) { return now - t < 2500; });
       }
 
-      var _rt = snap.text || ''; var hasEndToken = snap.hasPatch && _rt.lastIndexOf('===END_PATCH===') > _rt.lastIndexOf('===SPLIT===');
-      var hasFooterActions = !stopEl && (snap.hasPatch || hasFileTags) && !!(snap.replyEl && snap.replyEl.querySelector(
+      var _rt = snap.text || '';
+      var hasPatchEnd = snap.hasPatch && _rt.lastIndexOf('===END_PATCH===') > _rt.lastIndexOf('===SPLIT===');
+      var hasPullEnd = snap.hasPull && _rt.lastIndexOf('===END_PULL===') > _rt.lastIndexOf('===PULL===');
+      var hasEndToken = hasPatchEnd || hasPullEnd;
+      var hasFooterActions = !stopEl && (snap.hasPatch || snap.hasPull || hasFileTags) && !!(snap.replyEl && snap.replyEl.querySelector(
         'button[aria-label*="Good" i], button[aria-label*="Bad" i], button[aria-label*="Share" i], [class*="response-footer"] button, [class*="action-bar"] button'
       ));
       var activeStream = !hasEndToken && (!!stopEl || (!sawStop && changes.length >= 3) || (fromMutation && sigChanged && wasGen));
@@ -758,7 +771,7 @@
         return;
       }
 
-      var hasBody = snap.hasPatch || hasFileTags || snap.codes.length > 0 || (snap.text || '').trim().length > 20;
+      var hasBody = snap.hasPatch || snap.hasPull || hasFileTags || snap.codes.length > 0 || (snap.text || '').trim().length > 20;
       var fastDone = hasEndToken || (hasBody && ((turnSawStop && !stopEl) || hasFooterActions));
       var waitMs = hasEndToken ? 120 : (fastDone ? FAST_DONE_IDLE_MS : (nutsOn ? NUTS_IDLE_MS : NORMAL_IDLE_MS));
       if (now - idleSince < waitMs) return;
@@ -774,7 +787,9 @@
         settleTimer = setTimeout(function () {
           settleTimer = 0;
           var verify = buildSnapshot();
-          var _vt = verify.text || ''; var vEnd = verify.hasPatch && _vt.lastIndexOf('===END_PATCH===') > _vt.lastIndexOf('===SPLIT===');
+          var _vt = verify.text || '';
+          var vEnd = (verify.hasPatch && _vt.lastIndexOf('===END_PATCH===') > _vt.lastIndexOf('===SPLIT===')) ||
+            (verify.hasPull && _vt.lastIndexOf('===END_PULL===') > _vt.lastIndexOf('===PULL==='));
           if (!vEnd && (findStopSignal() || verify.sig !== expectedSig)) {
             lastSig = verify.sig;
             lastChangeAt = Date.now();
@@ -789,7 +804,7 @@
         }, fastDone ? FAST_SETTLE_MS : 600);
     } else {
       turnSawStop = false;
-      report(hubWatchOn || snap.hasPatch, snap);
+      report(hubWatchOn || snap.hasPatch || snap.hasPull, snap);
     }
     }
 
