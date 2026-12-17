@@ -562,10 +562,15 @@
 
   function parsePullRequest(rawText) {
     var raw = String(rawText || '').replace(/\r\n/g, '\n');
-    if (raw.indexOf('[EXTOS INTERNAL SLICE') >= 0 || raw.indexOf('PATCHING SESSION INIT') >= 0) return { ok: false, specs: [] };
+    if (/^[ \t]*(?:\[EXTOS INTERNAL SLICE|PATCHING SESSION INIT \(MAP)/m.test(raw)) return { ok: false, specs: [] };
     if (raw.indexOf(TOK_PULL) < 0) return { ok: false, specs: [] };
     var startRe = new RegExp('^[ \\t]*' + TOK_PULL + '[ \\t]*$', 'gm');
     var endRe   = new RegExp('^[ \\t]*' + TOK_END_PULL + '[ \\t]*$', 'm');
+    /* collapsed block (whole reply on one line): put the line breaks back */
+    raw = raw.replace(new RegExp('^[ \\t]*' + TOK_PULL + '[ \\t]+(.+?)[ \\t]+' + TOK_END_PULL + '[ \\t]*$', 'gm'), function (_, body) {
+      var split = body.replace(/(force:)?[ \t]+(?=(?:force:|grep:|hub:|[\w./-]+\.\w+(?=[:#\s]|$)))/g, function (m, f) { return f ? m : '\n'; });
+      return TOK_PULL + '\n' + split + '\n' + TOK_END_PULL;
+    });
     var bodies = [];
     var hasExplicitEnd = false;
     var sm;
@@ -1100,7 +1105,7 @@ var state = 'IDLE';
       mapObj.text,
       '',
       '=== STEP A: INTERNAL PULL (WORKS IN ANY AI PANE, ZERO WEB FETCH NEEDED) ===',
-      'Whenever you need exact code before patching, reply ONLY with a pull block (no prose, no patch):',
+      'Whenever you need exact code before patching, reply ONLY with a pull block inside a fenced code block (no prose, no patch):',
       TOK_PULL,
       'path/to/file.js:120-200',
       'path/to/file.js#symbolName',
@@ -1310,7 +1315,7 @@ var state = 'IDLE';
         }
         msg = [
           '[TASK ' + repo + '] ' + cleanTxt,
-          hintLine + 'If you need exact lines/symbols not already in chat, reply ONLY with ' + TOK_PULL + ' ... ' + TOK_END_PULL + ' (e.g. path:start-end, path#symbol, or grep:term).',
+          hintLine + 'If you need exact lines/symbols not already in chat, reply ONLY with ' + TOK_PULL + ' ... ' + TOK_END_PULL + ' in a fenced code block, one request per line (e.g. path:start-end, path#symbol, or grep:term).',
           'Otherwise reply directly with ONE fenced patch block (==== ' + 'FILE: <path> ====, unique OLD, ' + TOK_SPLIT + ', NEW) + ' + TOK_END_PATCH + '.'
         ].join('\n');
       }
@@ -1592,7 +1597,7 @@ var state = 'IDLE';
         '[EXTOS INTERNAL SLICE #' + pullHopCount + '/' + MAX_PULL_HOPS + ' — ' + repo + ']',
         res.text,
         '',
-        'If you need another slice, emit ' + TOK_PULL + ' ... ' + TOK_END_PULL + '. Otherwise emit ONE fenced patch block (==== ' + 'FILE: <path> ====, unique OLD, ' + TOK_SPLIT + ', NEW) + ' + TOK_END_PATCH + '.'
+        'If you need another slice, emit ' + TOK_PULL + ' ... ' + TOK_END_PULL + ' in a fenced code block. Otherwise emit ONE fenced patch block (==== ' + 'FILE: <path> ====, unique OLD, ' + TOK_SPLIT + ', NEW) + ' + TOK_END_PATCH + '.'
       ].join('\n');
 
       lastProcessedSig = '';
