@@ -253,41 +253,100 @@
     if (note) ui.stageBar.appendChild(el('span', '', halted ? 'bad' : retry ? 'warn' : 'done', note));
   }
 
+  var barPrevState = 'IDLE';
+  var barResetTimer = 0;
+  var barLastErrSig = '';
+  var barLastErrFull = '';
+
+  function copyPlainText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).then(function () { return true; }, function () {
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+          document.body.appendChild(ta);
+          ta.select();
+          var ok = document.execCommand('copy');
+          ta.remove();
+          return ok;
+        } catch (e) { return false; }
+      });
+    }
+    return Promise.resolve(false);
+  }
+
+  function extractErrorSummary(s) {
+    var logsArr = Array.isArray(s.logs) ? s.logs : [];
+    var errs = logsArr.filter(function (x) { return x && x.level === 'ERR'; }).slice(-3).map(function (x) { return x.text; });
+    var head = String(s.statusText || 'Patch loop error').trim();
+    var shortMsg = errs.length ? errs[errs.length - 1] : head;
+    var full = '[EXTOS PATCH ERROR]\nRepo: ' + (s.activeRepo || 'EXTOS') + (s.stage ? (' | Stage: ' + s.stage) : '') +
+      '\nStatus: ' + head + (errs.length ? ('\nDetails:\n' + errs.join('\n')) : '');
+    return { shortMsg: shortMsg, full: full };
+  }
+
   function paintRepoProgress(s) {
-    if (!ui.repoWrap || !ui.repoFill || !s) return;
+    if (!ui.dock || !ui.barFill || !s) return;
     var st = s.state || 'IDLE';
     var stage = s.stage || '';
-    var pct = 100;
-    var fillBg = '#2E7D32';
-    var trackBg = '#C62828';
-    var isBusy = false;
+    var activeStates = { PRIMING: 1, WEB_THINKING: 1, RETRYING: 1, PATCHING: 1, BUILDING: 1 };
+    var isBusy = !!activeStates[st];
+    var wasBusy = !!activeStates[barPrevState];
+    var pct = 0;
 
     if (st === 'HALTED_NEEDS_USER') {
+      clearTimeout(barResetTimer);
+      barResetTimer = 0;
       pct = 100;
-      fillBg = '#C62828';
-    } else if (st === 'VERIFIED' || st === 'IDLE' || st === 'VOICE_LIVE') {
+      ui.dock.classList.remove('is-running', 'is-done');
+      ui.dock.classList.add('is-error');
+      ui.barFill.style.width = '100%';
+      var errObj = extractErrorSummary(s);
+      barLastErrFull = errObj.full;
+      if (ui.errBanner && ui.errText && barLastErrSig !== errObj.full) {
+        barLastErrSig = errObj.full;
+        ui.errText.textContent = errObj.shortMsg;
+        ui.errBanner.classList.add('open');
+      }
+    } else if (isBusy) {
+      clearTimeout(barResetTimer);
+      barResetTimer = 0;
+      barLastErrSig = '';
+      if (ui.errBanner) ui.errBanner.classList.remove('open');
+      if (st === 'PRIMING' || stage === 'PULL') pct = Math.max(18, Math.min(28, s.progressPct || 22));
+      else if (st === 'WEB_THINKING' || stage === 'AI') pct = Math.max(40, Math.min(52, s.progressPct || 45));
+      else if (st === 'RETRYING') pct = Math.max(50, Math.min(60, s.progressPct || 55));
+      else if (st === 'PATCHING') pct = stage === 'COMMIT' ? 80 : 68;
+      else if (st === 'BUILDING' || stage === 'BUILD') pct = 92;
+      else pct = Math.max(15, Math.min(95, s.progressPct || 30));
+      ui.dock.classList.remove('is-error', 'is-done');
+      ui.dock.classList.add('is-running');
+      ui.barFill.style.width = pct + '%';
+    } else if (st === 'VERIFIED' || (st === 'IDLE' && wasBusy)) {
+      if (ui.errBanner) ui.errBanner.classList.remove('open');
+      ui.dock.classList.remove('is-error', 'is-running');
+      ui.dock.classList.add('is-done');
+      ui.barFill.style.width = '100%';
       pct = 100;
-      fillBg = '#2E7D32';
-      trackBg = '#2E7D32';
+      clearTimeout(barResetTimer);
+      barResetTimer = setTimeout(function () {
+        barResetTimer = 0;
+        if (ui.dock && ui.barFill && !ui.dock.classList.contains('is-running') && !ui.dock.classList.contains('is-error')) {
+          ui.dock.classList.remove('is-done');
+          ui.barFill.style.width = '0%';
+        }
+      }, 1200);
     } else {
-      isBusy = true;
-      if (st === 'PRIMING' || stage === 'PULL') pct = Math.max(15, Math.min(28, s.progressPct || 20));
-      else if (st === 'WEB_THINKING' || stage === 'AI') pct = Math.max(35, Math.min(50, s.progressPct || 40));
-      else if (st === 'RETRYING') pct = Math.max(45, Math.min(58, s.progressPct || 50));
-      else if (st === 'PATCHING') pct = stage === 'COMMIT' ? 75 : 62;
-      else if (st === 'BUILDING' || stage === 'BUILD') pct = 88;
-      else pct = Math.max(10, Math.min(95, s.progressPct || 25));
-      var hue = Math.round((pct / 100) * 122);
-      fillBg = 'hsl(' + hue + ', 74%, 38%)';
-      trackBg = '#8E1B1B';
+      if (!ui.dock.classList.contains('is-done')) {
+        ui.dock.classList.remove('is-error', 'is-running');
+        ui.barFill.style.width = '0%';
+      }
     }
 
-    ui.repoWrap.classList.toggle('is-busy', isBusy);
-    ui.repoWrap.style.background = trackBg;
-    ui.repoFill.style.width = pct + '%';
-    ui.repoFill.style.backgroundColor = fillBg;
-    var tip = (s.activeRepo || 'REPO') + (stage ? ' | ' + stage : '') + (s.statusText ? ' - ' + s.statusText : '') + ' (' + pct + '%)';
-    ui.repoWrap.title = tip;
+    barPrevState = st;
+    var tip = (s.activeRepo || 'REPO') + (stage ? ' | ' + stage : '') + (s.statusText ? ' - ' + s.statusText : '');
+    if (ui.repoWrap) ui.repoWrap.title = tip;
     if (ui.repoSel) ui.repoSel.title = tip + ' (Right-click: logs)';
   }
 
@@ -318,7 +377,7 @@
       if (drawerOpen) ui.logBody.scrollTop = ui.logBody.scrollHeight;
     }
 
-    if (s.state === 'HALTED_NEEDS_USER' && !drawerOpen) setDrawer(true);
+    /* Red error banner (#cmd-err-banner) surfaces HALTED errors cleanly with Copy & Paste-to-AI */
   }
 
   function buildConfigModal() {
@@ -406,6 +465,51 @@
     ui.progressFill = el('div', 'cmd-progress-fill');
     pTrack.appendChild(ui.progressFill);
 
+    ui.barFill = el('div', 'cmd-bar-fill');
+
+    ui.errBanner = el('div', 'cmd-err-banner');
+    ui.errText = el('div', 'cmd-err-text');
+    var errBtns = el('div', 'cmd-err-btns');
+    var errCopyBtn = el('button', 'cmd-err-copy', '', 'COPY'); errCopyBtn.type = 'button';
+    var errAiBtn = el('button', 'cmd-err-ai', '', 'PASTE TO AI'); errAiBtn.type = 'button';
+    var errLogsBtn = el('button', 'cmd-err-logs', '', 'LOGS'); errLogsBtn.type = 'button';
+    var errCloseBtn = el('button', 'cmd-err-close', '', '\u2715'); errCloseBtn.type = 'button';
+    [errCopyBtn, errAiBtn, errLogsBtn, errCloseBtn].forEach(function (n) { errBtns.appendChild(n); });
+    ui.errBanner.appendChild(ui.errText);
+    ui.errBanner.appendChild(errBtns);
+    document.body.appendChild(ui.errBanner);
+
+    errCopyBtn.addEventListener('click', function () {
+      copyPlainText(barLastErrFull || ui.errText.textContent || '').then(function (ok) {
+        errCopyBtn.textContent = ok ? 'COPIED \u2713' : 'FAILED';
+        setTimeout(function () { errCopyBtn.textContent = 'COPY'; }, 1400);
+      });
+    });
+    errAiBtn.addEventListener('click', function () {
+      var txt = barLastErrFull || ui.errText.textContent || '';
+      copyPlainText(txt);
+      var frames = document.querySelectorAll('#panesWrapper iframe');
+      var posted = false;
+      for (var fi = 0; fi < frames.length; fi++) {
+        var fsrc = frames[fi].getAttribute('src') || frames[fi].src || '';
+        if (/gemini\.google\.com|aistudio\.google\.com|claude\.ai|chatgpt\.com/i.test(fsrc)) {
+          try { frames[fi].contentWindow.postMessage({ draftToAI: txt }, '*'); posted = true; } catch (e) {}
+        }
+      }
+      if (!posted) {
+        var rf = document.getElementById('viewBottom');
+        if (rf && rf.contentWindow) { try { rf.contentWindow.postMessage({ draftToAI: txt }, '*'); posted = true; } catch (e2) {} }
+      }
+      errAiBtn.textContent = posted ? 'IN AI BOX \u2713' : 'COPIED \u2713';
+      setTimeout(function () { errAiBtn.textContent = 'PASTE TO AI'; }, 1500);
+    });
+    errLogsBtn.addEventListener('click', function () { setDrawer(!drawerOpen); });
+    errCloseBtn.addEventListener('click', function () {
+      ui.errBanner.classList.remove('open');
+      ui.dock.classList.remove('is-error');
+      ui.barFill.style.width = '0%';
+    });
+
         ui.repoWrap = el('div', 'cmd-repo-wrap');
     ui.repoFill = el('div', 'cmd-repo-fill');
     ui.repoSel = el('select', 'cmd-repo-select');
@@ -423,11 +527,11 @@
     ui.modeToggleBtn = el('button', 'cmd-btn-mode-toggle', '', '\u270E');
     ui.modeToggleBtn.type = 'button';
 
-        ui.shotBtn = el('button', 'cmd-btn-shot');
+    ui.shotBtn = el('button', 'cmd-btn-shot');
     ui.shotBtn.type = 'button';
     ui.shotBtn.title = 'Lightshot Screenshot (Alt+Shift+S)';
-    ui.shotBtn.setAttribute('aria-label', 'Screenshot');
-    ui.shotBtn.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3l2-2h6l2 2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+    ui.shotBtn.setAttribute('aria-label', 'Lightshot Screenshot');
+    ui.shotBtn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><defs><linearGradient id="lsLeafGrad" x1="0" y1="1" x2="1" y2="0"><stop offset="0%" stop-color="#6B21A8"/><stop offset="55%" stop-color="#A855F7"/><stop offset="100%" stop-color="#E879F9"/></linearGradient></defs><path d="M5 20c1.5-5.5 4.2-10.2 8.2-13.5C15.5 4.6 18 3.6 20.5 3.5c-.2 2.8-1.2 5.7-3 8.1l-2.3-.5 1.4 1.6c-1.8 1.9-4.1 3.3-6.8 4.1l-1.5-1 .6 1.5c-1.3.4-2.6.8-3.9 2.7z" fill="url(#lsLeafGrad)" stroke="#FFFFFF" stroke-width="1.35" stroke-linejoin="round"/><path d="M4.5 20.5C8 15.5 12.2 10.8 18 6" fill="none" stroke="#FFFFFF" stroke-width="1.3" stroke-linecap="round"/></svg>';
 
     ui.payloadBtn = el('button', 'cmd-btn-payload', '', 'PAYLOAD');
     ui.payloadBtn.type = 'button';
@@ -470,7 +574,7 @@
     ui.logsBtn = el('button', 'cmd-btn-logs', '', 'LOGS');
     ui.logsBtn.type = 'button';
 
-        [pTrack, ui.repoWrap, ui.promptInput, ui.modeToggleBtn, ui.shotBtn, ui.payloadBtn, ui.hcPill, ui.logsBtn]
+    [ui.barFill, pTrack, ui.repoWrap, ui.promptInput, ui.modeToggleBtn, ui.shotBtn, ui.payloadBtn, ui.hcPill, ui.logsBtn]
       .forEach(function (n) { ui.dock.appendChild(n); });
     ui.stageBar = el('div', 'cmd-stage');
     frame.appendChild(ui.stageBar);
@@ -644,66 +748,53 @@
       return sent;
     }
 
-    function captureViaChrome() {
+    var lastShotCapErr = '';
+    var shotOpening = false;
+
+    function captureOneFormat(opts) {
       return new Promise(function (resolve) {
         if (!window.chrome || !chrome.tabs || typeof chrome.tabs.captureVisibleTab !== 'function') {
+          lastShotCapErr = 'chrome.tabs.captureVisibleTab unavailable';
           resolve('');
           return;
         }
         var done = false;
-        var timer = setTimeout(function () { if (!done) { done = true; resolve(''); } }, 4000);
+        var timer = setTimeout(function () {
+          if (!done) { done = true; lastShotCapErr = 'captureVisibleTab timeout'; resolve(''); }
+        }, 6000);
         var cb = function (url) {
           if (done) return;
           done = true;
           clearTimeout(timer);
-          resolve(typeof url === 'string' && url.indexOf('data:image/') === 0 ? url : '');
+          if (typeof url === 'string' && url.indexOf('data:image/') === 0) {
+            lastShotCapErr = '';
+            resolve(url);
+          } else {
+            lastShotCapErr = (chrome.runtime && chrome.runtime.lastError && chrome.runtime.lastError.message) || 'captureVisibleTab empty';
+            resolve('');
+          }
         };
         try {
-          if (window.__EXTOS_CLOUD_MODE__) chrome.tabs.captureVisibleTab({ format: 'png' }, cb);
-          else chrome.tabs.captureVisibleTab(null, { format: 'png' }, cb);
+          if (window.__EXTOS_CLOUD_MODE__) chrome.tabs.captureVisibleTab(opts, cb);
+          else chrome.tabs.captureVisibleTab(null, opts, cb);
         } catch (e) {
-          if (!done) { done = true; clearTimeout(timer); resolve(''); }
+          if (!done) { done = true; clearTimeout(timer); lastShotCapErr = String((e && e.message) || e); resolve(''); }
         }
       });
     }
 
+    async function captureViaChrome() {
+      var u = await captureOneFormat({ format: 'jpeg', quality: 92 });
+      if (!u) u = await captureOneFormat({ format: 'png' });
+      if (!u && lastShotCapErr && typeof window.devLog === 'function') {
+        window.devLog('SHOT', 'captureVisibleTab skipped: ' + lastShotCapErr);
+      }
+      return u;
+    }
+
     function captureViaDisplayMedia() {
-      return new Promise(function (resolve) {
-        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
-          resolve('');
-          return;
-        }
-        navigator.mediaDevices.getDisplayMedia({
-          video: { cursor: 'never', preferCurrentTab: true },
-          audio: false,
-          preferCurrentTab: true,
-          selfBrowserSurface: 'include'
-        }).then(function (stream) {
-          var v = document.createElement('video');
-          v.muted = true;
-          v.playsInline = true;
-          v.srcObject = stream;
-          v.onloadedmetadata = function () {
-            v.play().then(function () {
-              requestAnimationFrame(function () {
-                var c = document.createElement('canvas');
-                c.width = v.videoWidth || window.innerWidth;
-                c.height = v.videoHeight || window.innerHeight;
-                c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-                stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
-                resolve(c.toDataURL('image/png'));
-              });
-            }).catch(function () {
-              stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
-              resolve('');
-            });
-          };
-          v.onerror = function () {
-            stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
-            resolve('');
-          };
-        }).catch(function () { resolve(''); });
-      });
+      /* Never trigger Chrome's getDisplayMedia tab-sharing permission prompt */
+      return Promise.resolve('');
     }
 
     function makeIconBtn(svg, title, cls, onClick) {
@@ -1515,6 +1606,118 @@
         }
       }
     });
+
+    function render() {
+      if (!isOpen || !ctx) return;
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, vw, vh);
+      if (srcImg) ctx.drawImage(srcImg, 0, 0, vw, vh);
+
+      ctx.fillStyle = srcImg ? 'rgba(0, 0, 0, 0.52)' : 'rgba(0, 0, 0, 0.36)';
+      ctx.fillRect(0, 0, vw, vh);
+
+      if (sel && sel.w > 1 && sel.h > 1) {
+        if (!srcImg) ctx.clearRect(sel.x, sel.y, sel.w, sel.h);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(sel.x, sel.y, sel.w, sel.h);
+        ctx.clip();
+        if (srcImg) ctx.drawImage(srcImg, 0, 0, vw, vh);
+        for (var i = 0; i < shapes.length; i++) drawShape(ctx, shapes[i]);
+        if (draftShape) drawShape(ctx, draftShape);
+        ctx.restore();
+
+        ctx.save();
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(sel.x + 0.5, sel.y + 0.5, sel.w - 1, sel.h - 1);
+        ctx.restore();
+
+        var hs = getHandles(sel);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = '#000432';
+        ctx.lineWidth = 1;
+        for (var h = 0; h < hs.length; h++) {
+          ctx.fillRect(hs[h].x - HANDLE_SIZE / 2, hs[h].y - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
+          ctx.strokeRect(hs[h].x - HANDLE_SIZE / 2, hs[h].y - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
+        }
+      }
+      ctx.restore();
+      positionToolbars();
+    }
+
+    function exportCroppedCanvas() {
+      commitTextEditor();
+      var r = (sel && sel.w >= 4 && sel.h >= 4) ? sel : { x: 0, y: 0, w: vw, h: vh };
+      var scaleX = srcImg ? (srcImg.naturalWidth / vw) : dpr;
+      var scaleY = srcImg ? (srcImg.naturalHeight / vh) : dpr;
+      var sx = Math.round(r.x * scaleX);
+      var sy = Math.round(r.y * scaleY);
+      var sw = Math.max(1, Math.round(r.w * scaleX));
+      var sh = Math.max(1, Math.round(r.h * scaleY));
+      var out = document.createElement('canvas');
+      out.width = sw;
+      out.height = sh;
+      var oc = out.getContext('2d');
+      if (srcImg) {
+        oc.drawImage(srcImg, sx, sy, sw, sh, 0, 0, sw, sh);
+      } else {
+        oc.fillStyle = '#000432';
+        oc.fillRect(0, 0, sw, sh);
+      }
+      oc.save();
+      oc.scale(scaleX, scaleY);
+      oc.translate(-r.x, -r.y);
+      for (var i = 0; i < shapes.length; i++) drawShape(oc, shapes[i]);
+      oc.restore();
+      return out;
+    }
+
+    async function open() {
+      if (shotOpening) return;
+      if (isOpen) { close(); return; }
+      shotOpening = true;
+      ensureDom();
+      if (ui.shotBtn) ui.shotBtn.classList.add('is-active');
+      var dataUrl = await captureViaChrome();
+      shotOpening = false;
+
+      function launchOverlay(imgObj) {
+        srcImg = imgObj || null;
+        vw = window.innerWidth;
+        vh = window.innerHeight;
+        dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.round(vw * dpr);
+        canvas.height = Math.round(vh * dpr);
+        sel = null;
+        shapes = [];
+        redoStack = [];
+        draftShape = null;
+        mode = 'none';
+        isOpen = true;
+        setTool('select');
+        ov.classList.toggle('ls-live', !srcImg);
+        ov.classList.add('open');
+        hintEl.textContent = srcImg
+          ? 'Select area (drag or double-click for full screen, Esc to cancel)'
+          : 'Live overlay (click EXTOS Bridge icon once for full pixel capture, Esc to cancel)';
+        hintEl.style.display = 'block';
+        hintEl.style.left = Math.round(Math.max(12, vw / 2 - 180)) + 'px';
+        hintEl.style.top = '18px';
+        render();
+      }
+
+      if (!dataUrl) {
+        launchOverlay(null);
+        return;
+      }
+      var img = new Image();
+      img.onload = function () { launchOverlay(img); };
+      img.onerror = function () { launchOverlay(null); };
+      img.src = dataUrl;
+    }
 
     window.ExtLightshot = { open: open, close: close };
   })();

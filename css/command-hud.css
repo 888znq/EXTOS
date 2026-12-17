@@ -509,3 +509,153 @@ body.cmd-hud-ready #apk-dock {
 #cmd-dock #cmd-btn-logs {
   display: none !important;
 }
+
+/* Unified Blue -> Green (active loop) -> Blue (complete) / Red (error) Bottom Bar + Pure White text/icons/separators */
+#cmd-dock {
+  gap: 0;
+  padding: 0;
+  background: #1565C0;
+  border-top: 1px solid #FFFFFF;
+  overflow: hidden;
+}
+#cmd-bar-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  background: #2E7D32;
+  transition: width 0.28s ease, background-color 0.22s ease;
+  pointer-events: none;
+  z-index: 0;
+}
+#cmd-dock.is-running #cmd-bar-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+  animation: cmdBarSweep 1.1s linear infinite;
+}
+@keyframes cmdBarSweep {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+#cmd-dock.is-done #cmd-bar-fill {
+  width: 100% !important;
+  background: #2E7D32;
+}
+#cmd-dock.is-error #cmd-bar-fill {
+  width: 100% !important;
+  background: #C62828;
+}
+
+#cmd-dock #cmd-repo-wrap {
+  position: relative;
+  z-index: 1;
+  background: transparent !important;
+  border-right: 1px solid #FFFFFF;
+}
+#cmd-dock #cmd-repo-fill {
+  display: none !important;
+}
+#cmd-dock #cmd-repo-select {
+  background: transparent !important;
+  color: #FFFFFF !important;
+}
+#cmd-dock #cmd-prompt-input {
+  position: relative;
+  z-index: 1;
+  background: transparent !important;
+  color: #FFFFFF !important;
+  caret-color: #FFFFFF;
+  border-right: 1px solid #FFFFFF;
+}
+#cmd-dock #cmd-prompt-input::placeholder {
+  color: rgba(255, 255, 255, 0.8);
+}
+#cmd-dock #cmd-prompt-input:focus {
+  background: rgba(255, 255, 255, 0.12) !important;
+}
+#cmd-dock button {
+  position: relative;
+  z-index: 1;
+  background: transparent !important;
+  color: #FFFFFF !important;
+  border-right: 1px solid #FFFFFF;
+}
+#cmd-dock button:hover {
+  background: rgba(255, 255, 255, 0.14) !important;
+  filter: none;
+}
+#cmd-dock #cmd-btn-mode-toggle,
+#cmd-dock #cmd-btn-mode-toggle.is-voice,
+#cmd-dock #cmd-btn-shot,
+#cmd-dock #cmd-btn-payload,
+#cmd-dock #cmd-btn-payload.is-busy {
+  background: transparent !important;
+  color: #FFFFFF !important;
+}
+#cmd-dock #cmd-btn-mode-toggle.is-voice {
+  box-shadow: inset 0 -2px 0 #FFFFFF;
+}
+#cmd-dock #cmd-btn-shot.is-active {
+  background: rgba(255, 255, 255, 0.18) !important;
+}
+#cmd-dock #cmd-btn-payload {
+  border-right: 0;
+}
+
+/* Red Error Banner with Copy & Paste-to-AI */
+#cmd-err-banner {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 38px;
+  z-index: 2147483520;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: #C62828;
+  color: #FFFFFF;
+  border-top: 1px solid #FFFFFF;
+  border-bottom: 1px solid #FFFFFF;
+  font: 700 11px/1.35 ui-monospace, Menlo, Consolas, monospace;
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.65);
+}
+#cmd-err-banner.open {
+  display: flex;
+}
+#cmd-err-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-height: 92px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#cmd-err-btns {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+#cmd-err-btns button {
+  height: 24px;
+  padding: 0 8px;
+  background: rgba(0, 0, 0, 0.22);
+  color: #FFFFFF;
+  border: 1px solid #FFFFFF;
+  font: 800 10px/1 ui-monospace, Menlo, Consolas, monospace;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#cmd-err-btns button:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+#ls-overlay.ls-live {
+  background: transparent !important;
+}
