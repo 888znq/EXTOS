@@ -684,11 +684,42 @@
   }
 
   function buildFirstContextPrompt(repoName, paths) {
-    return (
-      'Active repository: ' + repoName + '. The app pulled it (' + paths.length + ' files):\n' +
-      paths.slice(0, 200).join('\n') + '\n' +
-      'Change requests will arrive with the file contents attached. Reply only: ' + repoName + ' ready.'
+    var hubUrl = '';
+    try {
+      hubUrl = (window.DevHubClient && typeof window.DevHubClient.getConfig === 'function' && window.DevHubClient.getConfig().url) || '';
+    } catch (e) {}
+    var encRepo = encodeURIComponent(repoName);
+    var lines = [
+      'PATCHING SESSION INIT — Active Repository: ' + repoName + ' (' + paths.length + ' files indexed).'
+    ];
+    if (hubUrl) {
+      lines.push(
+        'DEV_HUB Public Bridge (Claude / ChatGPT / Gemini):',
+        '- Full skill contract: ' + hubUrl + '?action=skill',
+        '- Repo manifest: ' + hubUrl + '?action=manifest&repo=' + encRepo,
+        '- Pull live file (raw): ' + hubUrl + '?action=read&repo=' + encRepo + '&path=FILE_PATH&live=1&format=raw',
+        '- Bundle files (raw): ' + hubUrl + '?action=bundle&repo=' + encRepo + '&paths=a.js,b.js&format=raw',
+        '- 1-click patch (outside EXTOS): ' + hubUrl + '?action=patch&repo=' + encRepo + '&path=FILE_PATH&message=MSG&patch_b64=BASE64URL',
+        '- 1-click rollback: ' + hubUrl + '?action=rollback&repo=' + encRepo + '&path=FILE_PATH'
+      );
+    }
+    lines.push(
+      '',
+      'Indexed files (' + Math.min(paths.length, 200) + '/' + paths.length + '):',
+      paths.slice(0, 200).join('\n'),
+      '',
+      'PATCHING LOOP RULES (for all requests after this init turn):',
+      '1. READ BEFORE PATCHING: If a needed file is not attached in a request, pull it live via the DEV_HUB read URL above. Never guess OLD lines from memory.',
+      '2. STRICT PATCH FORMAT: Output the ENTIRE patch inside ONE fenced code block:',
+      '   ==== ' + 'FILE: <relative/path> ====',
+      '   <exact unique OLD lines with 3-6 surrounding context lines>',
+      '   ' + TOK_SPLIT,
+      '   <NEW lines>',
+      '   (Separate multiple blocks with ' + TOK_BLOCK + ' on its own line; every block needs its own FILE header; delete a file with ' + TOK_DELETE + '.)',
+      '3. AUTO-APPLY TRIGGER: Immediately after the closing triple-backtick fence, output ONLY the single line ===END_' + 'PATCH=== so EXTOS auto-applies, commits, and verifies the patch.',
+      '4. Do NOT edit any files on this init turn. Reply only: ' + repoName + ' ready.'
     );
+    return lines.join('\n');
   }
 
   async function pullRepo(repoName) {
@@ -765,7 +796,7 @@
       } else {
         primeSent = false;
         pendingPrimeRepo = repo;
-        setState('PRIMING', 'Waiting for Gemini', 15);
+        setState('PRIMING', 'Waiting for AI pane', 15);
       }
     }).catch(function (e) {
       if (seq === primeSeq) halt('PULL: ' + String((e && e.message) || e));
