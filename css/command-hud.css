@@ -827,3 +827,69 @@ html > [data-extos-event-flash-hidden="1"] {
   transition: none !important;
   pointer-events: none !important;
 }
+
+/* ===== EXTOS UI-LITE: temporary, reversible UI hiding =====
+   Restore the original UI: remove the line adding 'ui-lite' to <body> in js/command-hud.js
+   (and reload). Nothing below deletes any element or handler. */
+
+/* Top toolbar: URL bar (+ star/downloads inside it), reload, back, forward, top tab button */
+body.ui-lite #frame #taskbarMain #navBack,
+body.ui-lite #frame #taskbarMain #navFwd,
+body.ui-lite #frame #taskbarMain #navReload,
+body.ui-lite #frame #taskbarMain #navDownloads,
+body.ui-lite #frame #taskbarMain .bb-omni,
+body.ui-lite #frame #crTabSearch {
+  display: none !important;
+}
+
+/* Pane headers (Trading Bot + AI Chatbot): hidden, panes fill the area */
+body.ui-lite .panes-wrapper .pane > .pane-bar {
+  display: none !important;
+}
+
+/* Bottom bar: TABS button hidden */
+body.ui-lite #cmd-dock #cmd-btn-tabs {
+  display: none !important;
+}
+
+/* DRVBOT button: no dropdown arrow, dropdown cannot open; click handled on the wrapper */
+body.ui-lite #cmd-dock #cmd-repo-select {
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  appearance: none !important;
+  background-image: none !important;
+  pointer-events: none !important;
+}
+body.ui-lite #cmd-dock #cmd-repo-wrap {
+  cursor: pointer;
+}
+body.ui-lite #cmd-dock #cmd-repo-wrap::after {
+  display: none !important;
+}
+
+/* Split controls relocated into the bottom bar */
+body.ui-lite #cmd-dock #splitBtn,
+body.ui-lite #cmd-dock #orientBtn {
+  flex: 0 0 30px !important;
+  width: 30px !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  border: 0 !important;
+  border-left: 1px solid #FFFFFF !important;
+  border-radius: 0 !important;
+  background: #0a2a63 !important;
+  color: #e6efff !important;
+  font-size: 13px !important;
+  cursor: pointer;
+}
+body.ui-lite #cmd-dock #splitBtn svg,
+body.ui-lite #cmd-dock #orientBtn svg {
+  width: 15px !important;
+  height: 15px !important;
+  display: block;
+}

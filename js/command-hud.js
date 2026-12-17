@@ -825,6 +825,7 @@
     frame.appendChild(ui.dock);
 
     document.body.classList.add('cmd-hud-ready');
+    document.body.classList.add('ui-lite'); /* UI-LITE: remove this line to restore the original UI */
 
     function applyLegacyUi(showLegacy) {
       document.body.classList.remove('cmd-clean-ui');
@@ -861,6 +862,33 @@
       ev.preventDefault();
       setDrawer(!drawerOpen);
     });
+
+    /* ===== UI-LITE (temporary, reversible; inert without body.ui-lite) ===== */
+    /* DRVBOT = direct action: runs the existing First Initialization Prompt flow for the active repo */
+    ui.repoSel.tabIndex = -1;
+    ui.repoWrap.addEventListener('click', function (ev) {
+      if (!document.body.classList.contains('ui-lite')) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      var PO = window.PatchOrchestrator;
+      if (!PO) return;
+      var repoNow = (typeof PO.getActiveRepo === 'function' && PO.getActiveRepo()) || ui.repoSel.value;
+      if (!repoNow || repoNow === REPO_SENTINEL) return;
+      PO.selectRepo(repoNow, { prime: true, switchPane: false });
+    });
+    /* Move the two existing split controls (same nodes, same listeners) into the bottom bar */
+    (function relocateSplitControls() {
+      if (!document.body.classList.contains('ui-lite')) return;
+      var tries = 0;
+      (function tick() {
+        var sb = document.getElementById('splitBtn');
+        var ob = document.getElementById('orientBtn');
+        [sb, ob].forEach(function (n) {
+          if (n && n.parentNode !== ui.dock) ui.dock.insertBefore(n, ui.payloadBtn);
+        });
+        if ((!sb || !ob) && ++tries < 40) setTimeout(tick, 400);
+      })();
+    })();
 
     ui.shotBtn.addEventListener('click', function () {
       if (window.ExtLightshot) window.ExtLightshot.open();
