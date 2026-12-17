@@ -751,6 +751,14 @@
 
     injectTelemetryStyles();
 
+    var navyStyle = document.createElement('style');
+    navyStyle.textContent =
+      '#cmd-dock{background:#001f4d !important;border-top:1px solid #1e4a8a !important;}' +
+      '#cmd-dock #cmd-prompt-input,#cmd-dock #cmd-repo-select,#cmd-dock #cmd-repo-select option,' +
+      '#cmd-dock button{background-color:#0a2a63 !important;border-color:#2a5599 !important;color:#e6efff !important;}' +
+      '#cmd-dock #cmd-prompt-input::placeholder{color:#8fa9d6 !important;}';
+    document.head.appendChild(navyStyle);
+
     ui.hcPill = el('button', 'cmd-hc-pill');
     ui.hcPill.type = 'button';
     ui.hcPill.setAttribute('aria-label', 'HotCache Telemetry');
