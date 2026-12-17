@@ -296,7 +296,7 @@
     function isChromeArea(el) {
       if (!el || !el.closest) return false;
       try {
-        return !!el.closest('nav,aside,[role="navigation"]');
+        return !!el.closest('nav,aside,[role="navigation"],#extos-ai-topbar');
       } catch (e) {
         return false;
       }
@@ -861,7 +861,11 @@
     }
 
     function focusEditor(input) {
-      try { input.focus(); } catch (e) { /* ignore */ }
+      try {
+        input.focus({ preventScroll: true });
+      } catch (e) {
+        try { input.focus(); } catch (e2) { /* ignore */ }
+      }
     }
 
     function setNativeInputValue(input, text) {
@@ -1073,4 +1077,827 @@ window.addEventListener('message', function (e) {
     send(outMsg, 0);
   }
 });
+
+/* EXTOS_UNIVERSAL_AI_UI_V1 - Unified Obsidian Slate theme + Clean 2-button HUD (Sidebar + Model Selector) */
+(function initUniversalAiUi() {
+  var STYLE_ID = 'extos-universal-ai-style';
+  var BAR_ID = 'extos-ai-topbar';
+  var BACKDROP_ID = 'extos-ai-sidebar-backdrop';
+  var cleanSuspended = false;
+  var sidebarOpen = false;
+  var sidebarToggledAt = 0;
+  var uiScanTimer = 0;
+
+  var SITE_CHROME_HINTS = {
+    'gemini.google.com': {
+      model: [
+        'button[data-test-id="bard-mode-menu-button"]',
+        'bard-mode-switcher button',
+        '[data-test-id="bard-mode-switcher"] button',
+        'button.input-area-switch',
+        'button[aria-label*="mode picker" i]',
+        'button[aria-label*="model" i]'
+      ],
+      sidebar: [
+        'button[data-test-id="side-nav-menu-button"]',
+        'side-nav-menu-button button',
+        'button[aria-label*="Main menu" i]'
+      ],
+      sidebarEl: [
+        'bard-sidenav',
+        'side-navigation-content',
+        'mat-sidenav'
+      ],
+      composer: [
+        'input-container',
+        '.input-area-container',
+        '.bottom-container'
+      ],
+      clutter: [
+        'hallucination-disclaimer',
+        '.disclaimer-container',
+        'upsell-button',
+        'g1-dynamic-upsell-button',
+        'top-bar-actions',
+        'header'
+      ]
+    },
+    'aistudio.google.com': {
+      model: ['ms-model-selector button', '.model-selector-card button', 'button[aria-label*="model" i]'],
+      sidebar: ['button[aria-label*="navigation" i]', 'button[aria-label*="menu" i]'],
+      sidebarEl: ['ms-navbar', 'aside', 'nav'],
+      composer: ['ms-prompt-box', '.prompt-box-container'],
+      clutter: ['ms-header', 'header']
+    },
+    'claude.ai': {
+      model: ['button[data-testid="model-selector-dropdown"]', 'button[aria-label*="Select model" i]', 'button[aria-label*="model" i]'],
+      sidebar: ['button[data-testid="sidebar-toggle"]', 'button[aria-label*="sidebar" i]'],
+      sidebarEl: ['nav[aria-label*="Sidebar" i]', 'nav', 'aside'],
+      composer: ['fieldset'],
+      clutter: ['header']
+    },
+    'chatgpt.com': {
+      model: ['button[data-testid="model-switcher-dropdown-button"]', 'button[aria-label*="Model selector" i]'],
+      sidebar: ['button[data-testid="open-sidebar-button"]', 'button[data-testid="close-sidebar-button"]', 'button[aria-label*="sidebar" i]'],
+      sidebarEl: ['nav[aria-label*="Chat history" i]', '[data-testid="left-sidebar"]', 'nav', 'aside'],
+      composer: ['form[data-type="unified-composer"]', '#composer-background'],
+      clutter: ['header', '#page-header', '[data-testid="profile-button"]']
+    },
+    'chat.openai.com': {
+      model: ['button[data-testid="model-switcher-dropdown-button"]', 'button[aria-label*="Model selector" i]'],
+      sidebar: ['button[data-testid="open-sidebar-button"]', 'button[data-testid="close-sidebar-button"]', 'button[aria-label*="sidebar" i]'],
+      sidebarEl: ['nav[aria-label*="Chat history" i]', '[data-testid="left-sidebar"]', 'nav', 'aside'],
+      composer: ['form[data-type="unified-composer"]', '#composer-background'],
+      clutter: ['header', '#page-header']
+    },
+    'chat.deepseek.com': {
+      model: ['button[class*="model" i]', '[role="button"][aria-label*="DeepThink" i]', 'button[aria-label*="model" i]'],
+      sidebar: ['button[aria-label*="sidebar" i]', '[class*="sidebar-toggle" i]'],
+      sidebarEl: ['[class*="sider" i]', '[class*="sidebar" i]', 'aside', 'nav'],
+      composer: [],
+      clutter: ['header']
+    },
+    'chat.qwen.ai': {
+      model: ['button[id*="model-selector" i]', '[class*="model-selector" i] button', '[class*="model-select" i]'],
+      sidebar: ['button[aria-label*="sidebar" i]', '[class*="sidebar-toggle" i]', 'button[id*="sidebar" i]'],
+      sidebarEl: ['#sidebar', '[class*="sidebar" i]', 'aside', 'nav'],
+      composer: [],
+      clutter: ['header']
+    },
+    'chat.qwenlm.ai': {
+      model: ['button[id*="model-selector" i]', '[class*="model-selector" i] button', '[class*="model-select" i]'],
+      sidebar: ['button[aria-label*="sidebar" i]', '[class*="sidebar-toggle" i]', 'button[id*="sidebar" i]'],
+      sidebarEl: ['#sidebar', '[class*="sidebar" i]', 'aside', 'nav'],
+      composer: [],
+      clutter: ['header']
+    },
+    'kimi.com': {
+      model: ['[class*="model-switch" i]', '[class*="model-select" i]', '[class*="current-model" i]'],
+      sidebar: ['[class*="sidebar-toggle" i]', '[class*="expand" i]', '[class*="collapse" i]'],
+      sidebarEl: ['[class*="sidebar" i]', 'aside', 'nav'],
+      composer: [],
+      clutter: ['header']
+    },
+    'kimi.ai': {
+      model: ['[class*="model-switch" i]', '[class*="model-select" i]', '[class*="current-model" i]'],
+      sidebar: ['[class*="sidebar-toggle" i]', '[class*="expand" i]', '[class*="collapse" i]'],
+      sidebarEl: ['[class*="sidebar" i]', 'aside', 'nav'],
+      composer: [],
+      clutter: ['header']
+    },
+    'kimi.moonshot.cn': {
+      model: ['[class*="model-switch" i]', '[class*="model-select" i]', '[class*="current-model" i]'],
+      sidebar: ['[class*="sidebar-toggle" i]', '[class*="expand" i]', '[class*="collapse" i]'],
+      sidebarEl: ['[class*="sidebar" i]', 'aside', 'nav'],
+      composer: [],
+      clutter: ['header']
+    },
+    'chat.mistral.ai': {
+      model: ['button[aria-label*="model" i]', '[data-testid*="model" i]'],
+      sidebar: ['button[aria-label*="sidebar" i]', 'button[aria-label*="menu" i]'],
+      sidebarEl: ['aside', 'nav'],
+      composer: [],
+      clutter: ['header']
+    },
+    'grok.com': {
+      model: ['button[aria-label*="model" i]', '[data-testid*="model" i]'],
+      sidebar: ['button[aria-label*="sidebar" i]', 'button[aria-label*="history" i]', 'button[aria-label*="menu" i]'],
+      sidebarEl: ['aside', 'nav'],
+      composer: [],
+      clutter: ['header']
+    }
+  };
+
+  var siteChrome = SITE_CHROME_HINTS[knownHost] || { model: [], sidebar: [], sidebarEl: ['aside', 'nav'], composer: [], clutter: ['header'] };
+
+  var UNIVERSAL_CSS = [
+    ':root, html[data-extos-theme="obsidian"], html[data-extos-theme="obsidian"] body {',
+    '  color-scheme: dark !important;',
+    '  --extos-bg: #0D1117;',
+    '  --extos-surface: #161B22;',
+    '  --extos-surface-2: #1F2937;',
+    '  --extos-code-bg: #090D12;',
+    '  --extos-text: #E6EDF3;',
+    '  --extos-muted: #8B949E;',
+    '  --extos-border: rgba(255, 255, 255, 0.09);',
+    '  --extos-accent: #38BDF8;',
+    /* Gemini / Angular Material 3 tokens */
+    '  --gem-sys-color--surface: #0D1117 !important;',
+    '  --gem-sys-color--surface-container: #161B22 !important;',
+    '  --gem-sys-color--surface-container-low: #121720 !important;',
+    '  --gem-sys-color--surface-container-high: #1C2330 !important;',
+    '  --gem-sys-color--surface-container-highest: #222B3A !important;',
+    '  --gem-sys-color--on-surface: #E6EDF3 !important;',
+    '  --gem-sys-color--on-surface-variant: #8B949E !important;',
+    '  --gem-sys-color--outline: rgba(255,255,255,0.14) !important;',
+    '  --gem-sys-color--outline-variant: rgba(255,255,255,0.08) !important;',
+    '  --gm3-sys-color-surface: #0D1117 !important;',
+    '  --gm3-sys-color-surface-container: #161B22 !important;',
+    '  --gm3-sys-color-on-surface: #E6EDF3 !important;',
+    '  --mat-app-background-color: #0D1117 !important;',
+    '  --mat-app-text-color: #E6EDF3 !important;',
+    '  --bard-color-surface: #0D1117 !important;',
+    '  --bard-color-surface-container: #161B22 !important;',
+    '  --bard-color-on-surface: #E6EDF3 !important;',
+    '  --bard-color-user-query-bubble-background: #161B22 !important;',
+    /* ChatGPT / OpenAI tokens */
+    '  --main-surface-primary: #0D1117 !important;',
+    '  --main-surface-secondary: #161B22 !important;',
+    '  --main-surface-tertiary: #1F2937 !important;',
+    '  --sidebar-surface-primary: #161B22 !important;',
+    '  --sidebar-surface-secondary: #1F2937 !important;',
+    '  --message-surface: #161B22 !important;',
+    '  --text-primary: #E6EDF3 !important;',
+    '  --text-secondary: #8B949E !important;',
+    '  --border-light: rgba(255,255,255,0.09) !important;',
+    '  --border-medium: rgba(255,255,255,0.14) !important;',
+    /* Claude / Anthropic tokens */
+    '  --bg-000: #0D1117 !important;',
+    '  --bg-100: #0D1117 !important;',
+    '  --bg-200: #161B22 !important;',
+    '  --bg-300: #1C2330 !important;',
+    '  --bg-400: #222B3A !important;',
+    '  --text-000: #E6EDF3 !important;',
+    '  --text-100: #E6EDF3 !important;',
+    '  --text-200: #C9D1D9 !important;',
+    '  --text-300: #8B949E !important;',
+    '  --text-400: #8B949E !important;',
+    /* DeepSeek / Qwen / Kimi / Tailwind / Shadcn tokens */
+    '  --dsr-bg: #0D1117 !important;',
+    '  --dsr-main: #0D1117 !important;',
+    '  --dsr-side-bg: #161B22 !important;',
+    '  --background: 215 28% 7% !important;',
+    '  --foreground: 210 29% 93% !important;',
+    '  --card: 215 22% 11% !important;',
+    '  --card-foreground: 210 29% 93% !important;',
+    '  --popover: 215 22% 11% !important;',
+    '  --popover-foreground: 210 29% 93% !important;',
+    '  --secondary: 215 19% 16% !important;',
+    '  --muted: 215 19% 16% !important;',
+    '  --muted-foreground: 212 10% 58% !important;',
+    '  --border: 215 15% 20% !important;',
+    '}',
+
+    /* Unified Obsidian Slate canvas */
+    'html[data-extos-theme="obsidian"],',
+    'html[data-extos-theme="obsidian"] body,',
+    'html[data-extos-theme="obsidian"] main,',
+    'html[data-extos-theme="obsidian"] [role="main"],',
+    'html[data-extos-theme="obsidian"] chat-app,',
+    'html[data-extos-theme="obsidian"] bard-sidenav-container,',
+    'html[data-extos-theme="obsidian"] bard-sidenav-content,',
+    'html[data-extos-theme="obsidian"] chat-window,',
+    'html[data-extos-theme="obsidian"] chat-window-content,',
+    'html[data-extos-theme="obsidian"] infinite-scroller,',
+    'html[data-extos-theme="obsidian"] .chat-history,',
+    'html[data-extos-theme="obsidian"] .mat-drawer-container,',
+    'html[data-extos-theme="obsidian"] .mat-drawer-content {',
+    '  background-color: #0D1117 !important;',
+    '  background-image: none !important;',
+    '  color: #E6EDF3 !important;',
+    '}',
+
+    /* Typography consistency across light/dark AI sites */
+    'html[data-extos-theme="obsidian"] main p,',
+    'html[data-extos-theme="obsidian"] main li,',
+    'html[data-extos-theme="obsidian"] main h1,',
+    'html[data-extos-theme="obsidian"] main h2,',
+    'html[data-extos-theme="obsidian"] main h3,',
+    'html[data-extos-theme="obsidian"] main h4,',
+    'html[data-extos-theme="obsidian"] main td,',
+    'html[data-extos-theme="obsidian"] main th,',
+    'html[data-extos-theme="obsidian"] main strong,',
+    'html[data-extos-theme="obsidian"] main blockquote,',
+    'html[data-extos-theme="obsidian"] message-content,',
+    'html[data-extos-theme="obsidian"] model-response,',
+    'html[data-extos-theme="obsidian"] .markdown,',
+    'html[data-extos-theme="obsidian"] .markdown-body,',
+    'html[data-extos-theme="obsidian"] .markdown-prose,',
+    'html[data-extos-theme="obsidian"] .ds-markdown,',
+    'html[data-extos-theme="obsidian"] .prose {',
+    '  color: #E6EDF3 !important;',
+    '}',
+    'html[data-extos-theme="obsidian"] main a { color: #58A6FF !important; }',
+
+    /* User message bubbles */
+    'html[data-extos-theme="obsidian"] user-query .user-query-bubble-with-background,',
+    'html[data-extos-theme="obsidian"] user-query .query-text,',
+    'html[data-extos-theme="obsidian"] [data-message-author-role="user"] > div,',
+    'html[data-extos-theme="obsidian"] [data-testid*="user-message" i],',
+    'html[data-extos-theme="obsidian"] [class*="user-message" i] {',
+    '  background-color: #161B22 !important;',
+    '  color: #E6EDF3 !important;',
+    '  border-color: rgba(255, 255, 255, 0.09) !important;',
+    '}',
+
+    /* Code blocks & inline code */
+    'html[data-extos-theme="obsidian"] pre,',
+    'html[data-extos-theme="obsidian"] code-block,',
+    'html[data-extos-theme="obsidian"] .code-block,',
+    'html[data-extos-theme="obsidian"] .code-block-decoration,',
+    'html[data-extos-theme="obsidian"] .cm-editor {',
+    '  background-color: #090D12 !important;',
+    '  border-color: rgba(255, 255, 255, 0.09) !important;',
+    '  color: #E6EDF3 !important;',
+    '}',
+    'html[data-extos-theme="obsidian"] :not(pre) > code {',
+    '  background-color: #161B22 !important;',
+    '  color: #79C0FF !important;',
+    '  border: 1px solid rgba(255, 255, 255, 0.08) !important;',
+    '  border-radius: 4px !important;',
+    '}',
+
+    /* Menus, popovers, dialogs, and sidebars in Obsidian Slate */
+    'html[data-extos-theme="obsidian"] [role="menu"],',
+    'html[data-extos-theme="obsidian"] [role="listbox"],',
+    'html[data-extos-theme="obsidian"] [role="dialog"],',
+    'html[data-extos-theme="obsidian"] .mat-mdc-menu-panel,',
+    'html[data-extos-theme="obsidian"] .mat-mdc-dialog-surface,',
+    'html[data-extos-theme="obsidian"] [data-radix-popper-content-wrapper] > *,',
+    'html[data-extos-theme="obsidian"] [data-extos-sidebar-el="1"] {',
+    '  background-color: #161B22 !important;',
+    '  color: #E6EDF3 !important;',
+    '  border-color: rgba(255, 255, 255, 0.12) !important;',
+    '}',
+    'html[data-extos-theme="obsidian"] [role="menu"] *,',
+    'html[data-extos-theme="obsidian"] [role="listbox"] *,',
+    'html[data-extos-theme="obsidian"] .mat-mdc-menu-panel *,',
+    'html[data-extos-theme="obsidian"] [data-extos-sidebar-el="1"] * {',
+    '  color: #E6EDF3 !important;',
+    '}',
+    'html[data-extos-theme="obsidian"] [role="menuitem"]:hover,',
+    'html[data-extos-theme="obsidian"] [role="option"]:hover,',
+    'html[data-extos-theme="obsidian"] .mat-mdc-menu-item:hover {',
+    '  background-color: rgba(56, 189, 248, 0.14) !important;',
+    '}',
+
+    /* Slim Obsidian Scrollbars */
+    'html[data-extos-theme="obsidian"] ::-webkit-scrollbar { width: 6px; height: 6px; }',
+    'html[data-extos-theme="obsidian"] ::-webkit-scrollbar-track { background: #0D1117; }',
+    'html[data-extos-theme="obsidian"] ::-webkit-scrollbar-thumb { background: #30363D; border-radius: 3px; }',
+    'html[data-extos-theme="obsidian"] ::-webkit-scrollbar-thumb:hover { background: #484F58; }',
+
+    /* Clean Mode: Hide bottom composer & send button while keeping DOM mounted & focusable for EXTOS */
+    'html[data-extos-clean="1"] [data-extos-composer="1"] {',
+    '  position: fixed !important;',
+    '  top: 8px !important;',
+    '  left: 10px !important;',
+    '  width: 620px !important;',
+    '  max-width: 90vw !important;',
+    '  max-height: 44px !important;',
+    '  overflow: hidden !important;',
+    '  opacity: 0.001 !important;',
+    '  pointer-events: none !important;',
+    '  z-index: -1 !important;',
+    '  margin: 0 !important;',
+    '  padding: 0 !important;',
+    '}',
+    'html[data-extos-clean="1"] [data-extos-composer="1"][data-extos-composer-popup="1"] {',
+    '  overflow: visible !important;',
+    '  opacity: 1 !important;',
+    '  z-index: 2147483001 !important;',
+    '}',
+    'html[data-extos-clean="1"] [data-extos-model-anchor="1"] {',
+    '  position: fixed !important;',
+    '  top: 8px !important;',
+    '  left: 44px !important;',
+    '  min-width: 120px !important;',
+    '  height: 28px !important;',
+    '  opacity: 0.001 !important;',
+    '  pointer-events: none !important;',
+    '}',
+
+    /* Clean Mode: Hide cluttered top headers & disclaimers */
+    'html[data-extos-clean="1"] [data-extos-top-chrome="1"] {',
+    '  position: fixed !important;',
+    '  top: 0 !important;',
+    '  left: 0 !important;',
+    '  width: 100% !important;',
+    '  max-height: 40px !important;',
+    '  overflow: hidden !important;',
+    '  opacity: 0.001 !important;',
+    '  pointer-events: none !important;',
+    '  z-index: -1 !important;',
+    '}',
+    'html[data-extos-clean="1"] [data-extos-clutter="1"] {',
+    '  display: none !important;',
+    '}',
+
+    /* Clean Mode: Collapse persistent left rail/sidebar until toggled via EXTOS sidebar button */
+    'html[data-extos-clean="1"]:not([data-extos-sidebar="open"]) [data-extos-sidebar-el="1"] {',
+    '  position: fixed !important;',
+    '  top: 0 !important;',
+    '  left: -420px !important;',
+    '  opacity: 0.001 !important;',
+    '  pointer-events: none !important;',
+    '  width: 0 !important;',
+    '  min-width: 0 !important;',
+    '  max-width: 0 !important;',
+    '  overflow: hidden !important;',
+    '}',
+    'html[data-extos-clean="1"]:not([data-extos-sidebar="open"]) .mat-drawer-content,',
+    'html[data-extos-clean="1"]:not([data-extos-sidebar="open"]) bard-sidenav-content {',
+    '  margin-left: 0 !important;',
+    '  padding-left: 0 !important;',
+    '  transform: none !important;',
+    '}',
+    'html[data-extos-clean="1"][data-extos-sidebar="open"] [data-extos-sidebar-el="1"] {',
+    '  position: fixed !important;',
+    '  top: 0 !important;',
+    '  left: 0 !important;',
+    '  bottom: 0 !important;',
+    '  width: 276px !important;',
+    '  min-width: 240px !important;',
+    '  max-width: 82vw !important;',
+    '  height: 100vh !important;',
+    '  padding-top: 44px !important;',
+    '  opacity: 1 !important;',
+    '  pointer-events: auto !important;',
+    '  visibility: visible !important;',
+    '  transform: none !important;',
+    '  z-index: 2147483003 !important;',
+    '  box-shadow: 12px 0 36px rgba(0, 0, 0, 0.72) !important;',
+    '  border-right: 1px solid rgba(255, 255, 255, 0.10) !important;',
+    '  overflow-y: auto !important;',
+    '}',
+
+    /* Give chat messages clean breathing room below the 2-button pill and down to the bottom edge */
+    'html[data-extos-clean="1"] main,',
+    'html[data-extos-clean="1"] chat-window-content,',
+    'html[data-extos-clean="1"] .chat-history {',
+    '  padding-top: 44px !important;',
+    '  padding-bottom: 14px !important;',
+    '}',
+
+    /* Backdrop when sidebar drawer is open */
+    '#' + BACKDROP_ID + ' {',
+    '  position: fixed !important;',
+    '  inset: 0 !important;',
+    '  background: rgba(0, 0, 0, 0.45) !important;',
+    '  z-index: 2147483002 !important;',
+    '  display: none !important;',
+    '}',
+    'html[data-extos-clean="1"][data-extos-sidebar="open"] #' + BACKDROP_ID + ' {',
+    '  display: block !important;',
+    '}',
+
+    /* Minimal 2-Button EXTOS AI Topbar: [Sidebar] [Model Selector] */
+    '#' + BAR_ID + ' {',
+    '  position: fixed !important;',
+    '  top: 8px !important;',
+    '  left: 10px !important;',
+    '  z-index: 2147483006 !important;',
+    '  display: none !important;',
+    '  align-items: center !important;',
+    '  gap: 6px !important;',
+    '  pointer-events: auto !important;',
+    '  font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;',
+    '}',
+    'html[data-extos-clean="1"] #' + BAR_ID + ' {',
+    '  display: inline-flex !important;',
+    '}',
+    '#' + BAR_ID + ' button {',
+    '  display: inline-flex !important;',
+    '  align-items: center !important;',
+    '  justify-content: center !important;',
+    '  gap: 6px !important;',
+    '  height: 28px !important;',
+    '  padding: 0 9px !important;',
+    '  border-radius: 7px !important;',
+    '  border: 1px solid rgba(255, 255, 255, 0.12) !important;',
+    '  background: rgba(22, 27, 34, 0.92) !important;',
+    '  backdrop-filter: blur(8px) !important;',
+    '  color: #E6EDF3 !important;',
+    '  font-size: 11px !important;',
+    '  font-weight: 600 !important;',
+    '  letter-spacing: 0.2px !important;',
+    '  line-height: 1 !important;',
+    '  cursor: pointer !important;',
+    '  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42) !important;',
+    '  transition: background 0.14s ease, border-color 0.14s ease !important;',
+    '}',
+    '#' + BAR_ID + ' button:hover {',
+    '  background: #1F2937 !important;',
+    '  border-color: rgba(56, 189, 248, 0.45) !important;',
+    '}',
+    '#' + BAR_ID + ' #extos-ai-sidebar-btn {',
+    '  width: 28px !important;',
+    '  padding: 0 !important;',
+    '}',
+    'html[data-extos-sidebar="open"] #' + BAR_ID + ' #extos-ai-sidebar-btn {',
+    '  background: rgba(56, 189, 248, 0.18) !important;',
+    '  border-color: #38BDF8 !important;',
+    '  color: #38BDF8 !important;',
+    '}',
+    '#' + BAR_ID + ' #extos-ai-model-btn {',
+    '  max-width: 190px !important;',
+    '}',
+    '#' + BAR_ID + ' .extos-model-name {',
+    '  overflow: hidden !important;',
+    '  text-overflow: ellipsis !important;',
+    '  white-space: nowrap !important;',
+    '}',
+    '#' + BAR_ID + ' svg {',
+    '  width: 14px !important;',
+    '  height: 14px !important;',
+    '  flex: 0 0 auto !important;',
+    '  pointer-events: none !important;',
+    '}'
+  ].join('\n');
+
+  function ensureStyle() {
+    if (!document.head && !document.documentElement) return;
+    if (!document.getElementById(STYLE_ID)) {
+      var st = document.createElement('style');
+      st.id = STYLE_ID;
+      st.textContent = UNIVERSAL_CSS;
+      (document.head || document.documentElement).appendChild(st);
+    }
+    if (aiActivated) {
+      document.documentElement.setAttribute('data-extos-theme', 'obsidian');
+    }
+  }
+
+  function triggerNativeClick(el) {
+    if (!el || !el.isConnected) return false;
+    try {
+      var r = el.getBoundingClientRect();
+      var cx = r.left + Math.min(Math.max(r.width / 2, 4), 24);
+      var cy = r.top + Math.min(Math.max(r.height / 2, 4), 14);
+      var opts = { bubbles: true, cancelable: true, view: window, button: 0, buttons: 1, clientX: cx, clientY: cy };
+      if (typeof PointerEvent === 'function') {
+        el.dispatchEvent(new PointerEvent('pointerdown', Object.assign({ pointerId: 1, pointerType: 'mouse', isPrimary: true }, opts)));
+      }
+      el.dispatchEvent(new MouseEvent('mousedown', opts));
+      if (typeof PointerEvent === 'function') {
+        el.dispatchEvent(new PointerEvent('pointerup', Object.assign({ pointerId: 1, pointerType: 'mouse', isPrimary: true }, opts)));
+      }
+      el.dispatchEvent(new MouseEvent('mouseup', opts));
+      el.click();
+      return true;
+    } catch (e) {
+      try { el.click(); return true; } catch (e2) { return false; }
+    }
+  }
+
+  function isOwnUi(el) {
+    return !!(el && el.closest && el.closest('#' + BAR_ID + ', #' + BACKDROP_ID));
+  }
+
+  function findNativeModelBtn() {
+    var i, j, els, el;
+    var sels = (siteChrome.model || []).concat([
+      'button[data-testid*="model" i]',
+      'button[aria-label*="model" i]',
+      'button[aria-label*="mode picker" i]',
+      '[class*="model-selector" i] button',
+      '[class*="model-switch" i]'
+    ]);
+    for (i = 0; i < sels.length; i++) {
+      try { els = document.querySelectorAll(sels[i]); } catch (e) { continue; }
+      for (j = 0; j < els.length; j++) {
+        el = els[j];
+        if (!el.isConnected || isOwnUi(el)) continue;
+        if (el.closest && el.closest('[data-extos-sidebar-el="1"]')) continue;
+        var cs = window.getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+        return el;
+      }
+    }
+    var modelWordRe = /\b(?:gemini|flash|pro|ultra|thinking|fast|neon|claude|sonnet|opus|haiku|gpt|o1|o3|o4|chatgpt|deepseek|r1|v3|qwen|kimi|k1\.5|k2|grok|mistral|le\s*chat|sonar|glm|auto)\b/i;
+    var btns = document.querySelectorAll('button, [role="button"]');
+    for (i = 0; i < btns.length; i++) {
+      el = btns[i];
+      if (!el.isConnected || isOwnUi(el)) continue;
+      if (el.closest && el.closest('[data-extos-sidebar-el="1"], message-content, model-response, [data-message-author-role="assistant"], .ds-markdown, .font-claude-response')) continue;
+      var txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt.length < 2 || txt.length > 36) continue;
+      if (!modelWordRe.test(txt)) continue;
+      if (/upgrade|subscribe|plus|try\s+|get\s+|sign\s*in|log\s*in|new\s*chat|share|download/i.test(txt)) continue;
+      return el;
+    }
+    return null;
+  }
+
+  function findNativeSidebarBtn() {
+    var i, j, els, el;
+    var sels = (siteChrome.sidebar || []).concat([
+      'button[data-testid*="sidebar" i]',
+      'button[aria-label*="sidebar" i]',
+      'button[aria-label*="main menu" i]',
+      'button[aria-label*="navigation" i]',
+      'button[aria-label*="chat history" i]',
+      'button[title*="sidebar" i]',
+      'button[title*="history" i]'
+    ]);
+    for (i = 0; i < sels.length; i++) {
+      try { els = document.querySelectorAll(sels[i]); } catch (e) { continue; }
+      for (j = 0; j < els.length; j++) {
+        el = els[j];
+        if (!el.isConnected || isOwnUi(el)) continue;
+        var cs = window.getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function findComposerRoot(input) {
+    if (!input) return null;
+    var i, el;
+    var hints = siteChrome.composer || [];
+    for (i = 0; i < hints.length; i++) {
+      try {
+        el = input.closest ? input.closest(hints[i]) : null;
+        if (el && el !== document.body && el.tagName !== 'MAIN') return el;
+      } catch (e) {}
+    }
+    var cur = input.parentElement;
+    var best = input.closest ? (input.closest('form') || input.parentElement) : input.parentElement;
+    var steps = 0;
+    var vh = window.innerHeight || 800;
+    var replySel = 'message-content, model-response, [data-message-author-role="assistant"], .ds-markdown, .font-claude-response, .response-message-content';
+    while (cur && steps < 7 && cur !== document.body && cur !== document.documentElement && cur.tagName !== 'MAIN') {
+      if (cur.querySelector && cur.querySelector(replySel)) break;
+      var r = cur.getBoundingClientRect();
+      if (r.height > vh * 0.45) break;
+      var cls = (typeof cur.className === 'string' ? cur.className : '') + ' ' + (cur.tagName || '');
+      if (cur.tagName === 'FORM' || cur.tagName === 'FIELDSET' || /composer|input-area|input-container|chat-input|bottom-container|prompt-box|editor-wrap|chat-footer/i.test(cls)) {
+        best = cur;
+      }
+      cur = cur.parentElement;
+      steps++;
+    }
+    return best;
+  }
+
+  function defaultModelLabel() {
+    if (knownHost === 'gemini.google.com') return 'Gemini';
+    if (knownHost === 'claude.ai') return 'Claude';
+    if (knownHost === 'chatgpt.com' || knownHost === 'chat.openai.com') return 'ChatGPT';
+    if (knownHost === 'chat.deepseek.com') return 'DeepSeek';
+    if (knownHost === 'chat.qwen.ai' || knownHost === 'chat.qwenlm.ai') return 'Qwen';
+    if (knownHost === 'kimi.com' || knownHost === 'kimi.ai' || knownHost === 'kimi.moonshot.cn') return 'Kimi';
+    if (knownHost === 'aistudio.google.com') return 'AI Studio';
+    if (knownHost === 'chat.mistral.ai') return 'Mistral';
+    if (knownHost === 'grok.com') return 'Grok';
+    if (knownHost === 'perplexity.ai') return 'Perplexity';
+    if (knownHost === 'openrouter.ai') return 'OpenRouter';
+    if (knownHost === 'chat.z.ai' || knownHost === 'z.ai') return 'Z.ai';
+    return 'Model';
+  }
+
+  function setSidebarOpen(open, clickNative) {
+    sidebarOpen = !!open;
+    sidebarToggledAt = Date.now();
+    if (sidebarOpen) {
+      document.documentElement.setAttribute('data-extos-sidebar', 'open');
+    } else {
+      document.documentElement.removeAttribute('data-extos-sidebar');
+    }
+    if (clickNative) {
+      var sbBtn = findNativeSidebarBtn();
+      var sbEl = document.querySelector('[data-extos-sidebar-el="1"]');
+      if (sbBtn) {
+        var expanded = sbBtn.getAttribute('aria-expanded');
+        var sbTextLen = sbEl ? (sbEl.textContent || '').trim().length : 0;
+        if (sidebarOpen && (expanded === 'false' || !sbEl || sbTextLen < 20)) {
+          triggerNativeClick(sbBtn);
+        } else if (!sidebarOpen && expanded === 'true') {
+          triggerNativeClick(sbBtn);
+        }
+      }
+    }
+  }
+
+  function ensureTopbar() {
+    if (!document.body) return;
+    if (!document.getElementById(BACKDROP_ID)) {
+      var bd = document.createElement('div');
+      bd.id = BACKDROP_ID;
+      bd.addEventListener('click', function () { setSidebarOpen(false, true); });
+      document.body.appendChild(bd);
+    }
+    var bar = document.getElementById(BAR_ID);
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = BAR_ID;
+
+      var sbBtn = document.createElement('button');
+      sbBtn.id = 'extos-ai-sidebar-btn';
+      sbBtn.type = 'button';
+      sbBtn.title = 'Chats History & Settings';
+      sbBtn.setAttribute('aria-label', 'Toggle chat history and settings sidebar');
+      sbBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>';
+      sbBtn.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setSidebarOpen(!sidebarOpen, true);
+      });
+
+      var mdlBtn = document.createElement('button');
+      mdlBtn.id = 'extos-ai-model-btn';
+      mdlBtn.type = 'button';
+      mdlBtn.title = 'Select AI Model';
+      mdlBtn.setAttribute('aria-label', 'Select AI Model');
+      mdlBtn.innerHTML = '<span class="extos-model-name"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6,9 12,15 18,9"/></svg>';
+      mdlBtn.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (sidebarOpen) setSidebarOpen(false, false);
+        var nativeMdl = findNativeModelBtn();
+        if (!nativeMdl) return;
+        var comp = nativeMdl.closest && nativeMdl.closest('[data-extos-composer="1"]');
+        nativeMdl.setAttribute('data-extos-model-anchor', '1');
+        triggerNativeClick(nativeMdl);
+        if (comp) {
+          setTimeout(function () {
+            if (comp.querySelector('[role="menu"], [role="listbox"], [aria-modal="true"]')) {
+              comp.setAttribute('data-extos-composer-popup', '1');
+            }
+          }, 60);
+        }
+      });
+
+      bar.appendChild(sbBtn);
+      bar.appendChild(mdlBtn);
+      document.body.appendChild(bar);
+    }
+
+    var nameEl = bar.querySelector('.extos-model-name');
+    var nativeMdl = findNativeModelBtn();
+    if (nameEl) {
+      var lbl = '';
+      if (nativeMdl) {
+        lbl = (nativeMdl.textContent || nativeMdl.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+        lbl = lbl.replace(/^(?:open\s+mode\s+picker|select\s+model|model\s+selector|choose\s+model)[:\s-]*/i, '').trim();
+      }
+      nameEl.textContent = (lbl && lbl.length <= 28) ? lbl : defaultModelLabel();
+    }
+    var mdlBtnEl = document.getElementById('extos-ai-model-btn');
+    if (mdlBtnEl) mdlBtnEl.style.display = nativeMdl ? '' : 'none';
+  }
+
+  function tagUniversalCleanDom() {
+    if (!aiActivated) return;
+    ensureStyle();
+    if (cleanSuspended) {
+      document.documentElement.removeAttribute('data-extos-clean');
+      return;
+    }
+    var input = findInput();
+    if (!input) return;
+
+    document.documentElement.setAttribute('data-extos-clean', '1');
+
+    /* Tag composer root */
+    var comp = findComposerRoot(input);
+    if (comp && comp.getAttribute('data-extos-composer') !== '1') {
+      var prevComps = document.querySelectorAll('[data-extos-composer="1"]');
+      for (var pc = 0; pc < prevComps.length; pc++) {
+        if (prevComps[pc] !== comp) prevComps[pc].removeAttribute('data-extos-composer');
+      }
+      comp.setAttribute('data-extos-composer', '1');
+    }
+    if (comp && comp.getAttribute('data-extos-composer-popup') === '1') {
+      if (!comp.querySelector('[role="menu"], [role="listbox"]')) {
+        comp.removeAttribute('data-extos-composer-popup');
+      }
+    }
+
+    /* Tag native model anchor for accurate dropdown placement */
+    var nativeMdl = findNativeModelBtn();
+    if (nativeMdl && nativeMdl.getAttribute('data-extos-model-anchor') !== '1') {
+      var prevAnchors = document.querySelectorAll('[data-extos-model-anchor="1"]');
+      for (var pa = 0; pa < prevAnchors.length; pa++) prevAnchors[pa].removeAttribute('data-extos-model-anchor');
+      nativeMdl.setAttribute('data-extos-model-anchor', '1');
+    }
+
+    /* Tag sidebar elements */
+    var sbSels = siteChrome.sidebarEl || ['aside', 'nav'];
+    for (var si = 0; si < sbSels.length; si++) {
+      var sNodes;
+      try { sNodes = document.querySelectorAll(sbSels[si]); } catch (eS) { continue; }
+      for (var sj = 0; sj < sNodes.length; sj++) {
+        var sn = sNodes[sj];
+        if (!sn.isConnected || isOwnUi(sn) || sn.contains(input)) continue;
+        if (sn.tagName === 'MAIN' || sn === document.body) continue;
+        sn.setAttribute('data-extos-sidebar-el', '1');
+      }
+    }
+
+    /* Tag clutter & top chrome */
+    var clSels = siteChrome.clutter || ['header'];
+    for (var ci = 0; ci < clSels.length; ci++) {
+      var cNodes;
+      try { cNodes = document.querySelectorAll(clSels[ci]); } catch (eC) { continue; }
+      for (var cj = 0; cj < cNodes.length; cj++) {
+        var cn = cNodes[cj];
+        if (!cn.isConnected || isOwnUi(cn) || cn.contains(input)) continue;
+        if (cn.closest && cn.closest('[data-extos-sidebar-el="1"]')) continue;
+        if (cn.tagName === 'HEADER' || cn.id === 'page-header' || cn.tagName === 'TOP-BAR-ACTIONS') {
+          cn.setAttribute('data-extos-top-chrome', '1');
+        } else {
+          cn.setAttribute('data-extos-clutter', '1');
+        }
+      }
+    }
+
+    ensureTopbar();
+  }
+
+  function scheduleUiScan() {
+    if (uiScanTimer) return;
+    uiScanTimer = setTimeout(function () {
+      uiScanTimer = 0;
+      tagUniversalCleanDom();
+    }, 220);
+  }
+
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && sidebarOpen) {
+      setSidebarOpen(false, true);
+    } else if (ev.altKey && ev.shiftKey && (ev.key === 'U' || ev.key === 'u')) {
+      cleanSuspended = !cleanSuspended;
+      tagUniversalCleanDom();
+    }
+  }, true);
+
+  document.addEventListener('click', function (ev) {
+    if (!sidebarOpen || (Date.now() - sidebarToggledAt < 250)) return;
+    var t = ev.target;
+    if (!t || isOwnUi(t)) return;
+    if (t.closest && t.closest('[data-extos-sidebar-el="1"]')) {
+      if (t.closest('a[href], [role="listitem"], [data-test-id="conversation"]')) {
+        setTimeout(function () { setSidebarOpen(false, false); }, 120);
+      }
+      return;
+    }
+    if (t.closest && t.closest('[role="dialog"], [role="menu"], [role="listbox"]')) return;
+    setSidebarOpen(false, true);
+  }, true);
+
+  ensureStyle();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+      ensureStyle();
+      tagUniversalCleanDom();
+    });
+  } else {
+    tagUniversalCleanDom();
+  }
+
+  if (typeof MutationObserver === 'function') {
+    var uiObs = new MutationObserver(scheduleUiScan);
+    var startUiObs = function () {
+      var target = document.body || document.documentElement;
+      if (target) uiObs.observe(target, { childList: true, subtree: true });
+    };
+    if (document.body) startUiObs();
+    else document.addEventListener('DOMContentLoaded', startUiObs);
+  }
+
+  setInterval(tagUniversalCleanDom, 1200);
+})();
   })();

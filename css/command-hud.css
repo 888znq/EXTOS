@@ -510,6 +510,12 @@ body.cmd-hud-ready #apk-dock {
   display: none !important;
 }
 
+/* Prevent white flash when switching AI providers in panes */
+#panesWrapper .pane,
+#panesWrapper .pane iframe {
+  background-color: #0D1117;
+}
+
 /* Obsidian Slate Bottom Bar + Emerald Progress Fill + Jewel-Tone Brand Icons */
 #cmd-dock {
   gap: 0;
