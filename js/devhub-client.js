@@ -680,12 +680,22 @@
   // Render reports no GitHub deployment: LIVE = the site serves exactly what was committed under public/
   async function confirmServed(meta, sha, paths) {
     var served = (paths || []).filter(function (p) { return /^public\//.test(p) && p !== 'public/dev.html'; });
-    if (!meta.url || !served.length) return { status: 'UNCONFIRMED', detail: 'no served file to compare for ' + meta.name };
-    if (!getGhToken()) return { status: 'UNCONFIRMED', detail: 'no GitHub token in this app' };
+    var srvSide = (paths || []).some(function (p) { return !/^public\//.test(p) || p === 'public/dev.html'; }), commitOk = !srvSide;
+    if (!meta.url || (!served.length && !srvSide)) return { status: 'UNCONFIRMED', detail: 'no served file to compare for ' + meta.name };
+    if (served.length && !getGhToken()) return { status: 'UNCONFIRMED', detail: 'no GitHub token in this app' };
     var site = meta.url.replace(/\/+$/, ''), want = {}, start = Date.now(), lastErr = '';
     var norm = function (t) { return String(t).replace(/\r\n/g, '\n'); };
     while (Date.now() - start < 480000) {
       await new Promise(function (r) { setTimeout(r, 10000); });
+      if (!commitOk) {
+        try {
+          var sr = await fetch(site + '/dev/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', cache: 'no-store' });
+          var sj = await sr.json(), lc = String((sj && sj.commit) || '');
+          if (lc && (lc === sha || lc.indexOf(sha) === 0 || String(sha).indexOf(lc) === 0)) commitOk = true;
+          else lastErr = lc ? ('site is on ' + lc.slice(0, 7) + ', waiting for ' + String(sha).slice(0, 7)) : 'site did not report its commit';
+        } catch (e) { lastErr = 'site unreachable: ' + String((e && e.message) || e); }
+        if (!commitOk) continue;
+      }
       var same = 0;
       for (var i = 0; i < served.length; i++) {
         var p = served[i];
