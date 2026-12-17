@@ -783,7 +783,7 @@
           var it = tree[i];
           if (!it || it.type !== 'blob' || !it.path || !it.sha) continue;
           if (SKIP_PATH.test(it.path) || !TEXT_EXT.test(it.path)) continue;
-          if (typeof it.size === 'number' && it.size > 600000) continue;
+          if (typeof it.size === 'number' && it.size > 2500000) continue;
           wanted[it.path] = it.sha;
           if (repoShas[rec.id][it.path] !== it.sha || typeof repoFiles[rec.id][it.path] !== 'string') {
             toFetch.push(it);

@@ -8,6 +8,7 @@
   var TOK_PULL      = '===' + 'PULL' + '===';
   var TOK_END_PULL  = '===' + 'END_PULL' + '===';
   var TOK_END_PATCH = '===' + 'END_PATCH' + '===';
+  var TOK_NEED_USER = '===' + 'NEED_USER' + '===';
 
   var LS_ROLLBACK    = 'split-view:cmd-rollback-stack:v1';
   var LS_ACTIVE_REPO = 'split-view:cmd-active-repo';
@@ -1106,6 +1107,7 @@ var state = 'IDLE';
       '<NEW lines>',
       '(Separate multiple edits with ' + TOK_BLOCK + ' on its own line; every block needs its own FILE header; delete a file with ' + TOK_DELETE + '.)',
       'Immediately after the closing triple-backtick fence, output ONLY the single line ' + TOK_END_PATCH + ' so EXTOS auto-applies, commits, and verifies.',
+      'If a task is ambiguous or cannot be patched, explain briefly and end with ' + TOK_NEED_USER + ' on its own line so EXTOS pauses without retrying.',
       '',
       'Do NOT pull or edit anything on this init turn. Reply only: ' + repoName + ' ready.'
     );
@@ -1427,6 +1429,13 @@ var state = 'IDLE';
 
     busy = true;
     try {
+      var needUserRe = new RegExp('^[ \\t]*' + TOK_NEED_USER + '[ \\t]*$', 'm');
+      if (needUserRe.test(text) && !parseStrictPatch(text).ok) {
+        showReask = true;
+        addLog('INFO', 'AI requested user input (' + TOK_NEED_USER + ') — paused without retry');
+        setState('IDLE', 'Needs user input', 0);
+        return;
+      }
       setState('PATCHING', 'Validating patch', 65);
       var parsed = parseStrictPatch(text);
       if (!parsed.ok) {
