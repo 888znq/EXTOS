@@ -510,12 +510,12 @@ body.cmd-hud-ready #apk-dock {
   display: none !important;
 }
 
-/* Unified Blue -> Green (active loop) -> Blue (complete) / Red (error) Bottom Bar + Pure White text/icons/separators */
+/* Obsidian Slate Bottom Bar + Emerald Progress Fill + Jewel-Tone Brand Icons */
 #cmd-dock {
   gap: 0;
   padding: 0;
-  background: #1565C0;
-  border-top: 1px solid #FFFFFF;
+  background: #0D1117;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
   overflow: hidden;
 }
 #cmd-bar-fill {
@@ -524,8 +524,8 @@ body.cmd-hud-ready #apk-dock {
   top: 0;
   bottom: 0;
   width: 0%;
-  background: #2E7D32;
-  box-shadow: inset 0 2px 0 #4ade80;
+  background: linear-gradient(90deg, #065F46 0%, #059669 65%, #10B981 100%);
+  box-shadow: inset 0 2px 0 #34D399;
   transition: width 0.28s ease, background-color 0.22s ease;
   pointer-events: none;
   z-index: 0;
@@ -534,7 +534,7 @@ body.cmd-hud-ready #apk-dock {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.26), transparent);
   animation: cmdBarSweep 1.1s linear infinite;
 }
 @keyframes cmdBarSweep {
@@ -543,51 +543,69 @@ body.cmd-hud-ready #apk-dock {
 }
 #cmd-dock.is-done #cmd-bar-fill {
   width: 100% !important;
-  background: #2E7D32;
-  box-shadow: inset 0 2px 0 #4ade80;
+  background: linear-gradient(90deg, #047857 0%, #10B981 100%);
+  box-shadow: inset 0 2px 0 #6EE7B7;
 }
 #cmd-dock.is-error #cmd-bar-fill {
   width: 100% !important;
-  background: #C62828;
-  box-shadow: inset 0 2px 0 #ff8a80;
+  background: linear-gradient(90deg, #991B1B 0%, #DC2626 100%);
+  box-shadow: inset 0 2px 0 #FCA5A5;
 }
 
 #cmd-dock #cmd-repo-wrap {
   position: relative;
   z-index: 1;
+  min-width: 34px !important;
+  max-width: 34px !important;
+  width: 34px !important;
   background: transparent !important;
-  border-right: 1px solid #FFFFFF;
+  border-right: 1px solid rgba(255, 255, 255, 0.10);
 }
 #cmd-dock #cmd-repo-fill {
   display: none !important;
 }
 #cmd-dock #cmd-repo-select {
-  background: transparent !important;
-  color: #FFFFFF !important;
+  display: none !important;
+}
+#cmd-dock #cmd-repo-btn {
+  width: 100%;
+  height: 100%;
+  min-width: 34px;
+  padding: 0;
+  border-right: 0 !important;
+}
+#cmd-dock #cmd-repo-btn svg,
+#cmd-dock #cmd-btn-ai-toggle svg,
+#cmd-dock #cmd-btn-mode-toggle svg,
+#cmd-dock #cmd-btn-shot svg,
+#cmd-dock #cmd-btn-payload svg {
+  width: 15px;
+  height: 15px;
+  display: block;
 }
 #cmd-dock #cmd-prompt-input {
   position: relative;
   z-index: 1;
   background: transparent !important;
-  color: #FFFFFF !important;
-  caret-color: #FFFFFF;
-  border-right: 1px solid #FFFFFF;
+  color: #E6EDF3 !important;
+  caret-color: #38BDF8;
+  border-right: 1px solid rgba(255, 255, 255, 0.10);
 }
 #cmd-dock #cmd-prompt-input::placeholder {
-  color: rgba(255, 255, 255, 0.8);
+  color: rgba(230, 237, 243, 0.35);
 }
 #cmd-dock #cmd-prompt-input:focus {
-  background: rgba(255, 255, 255, 0.12) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
 }
 #cmd-dock button {
   position: relative;
   z-index: 1;
   background: transparent !important;
-  color: #FFFFFF !important;
-  border-right: 1px solid #FFFFFF;
+  color: #E6EDF3 !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.10);
 }
 #cmd-dock button:hover {
-  background: rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.09) !important;
   filter: none;
 }
 #cmd-dock #cmd-btn-mode-toggle,
@@ -775,38 +793,42 @@ body.cmd-hud-ready #apk-dock {
 }
 
 #cmd-dock {
-  flex: 0 0 26px !important;
-  height: 26px !important;
-  min-height: 26px !important;
+  flex: 0 0 28px !important;
+  height: 28px !important;
+  min-height: 28px !important;
 }
 #cmd-dock #cmd-repo-wrap {
-  min-width: 92px;
-}
-#cmd-dock #cmd-repo-select {
-  min-width: 92px;
-  padding: 0 6px;
-  font-size: 10px !important;
+  min-width: 34px;
+  width: 34px;
 }
 #cmd-dock #cmd-prompt-input {
   font-size: 11px !important;
   padding: 0 8px;
 }
 #cmd-dock button {
-  padding: 0 9px;
-  font-size: 10px !important;
+  padding: 0;
+  font-size: 11px !important;
 }
-#cmd-dock #cmd-btn-mode-toggle {
-  min-width: 30px;
-  padding: 0 7px;
-  font-size: 12px !important;
+#cmd-dock #cmd-btn-mode-toggle,
+#cmd-dock #cmd-btn-shot,
+#cmd-dock #cmd-btn-payload {
+  min-width: 32px;
+  width: 32px;
+  padding: 0;
 }
-#cmd-dock #cmd-btn-shot {
-  min-width: 30px;
-  padding: 0 7px;
+#cmd-dock #cmd-btn-mode-toggle.is-voice {
+  color: #34D399 !important;
+  box-shadow: inset 0 -2px 0 #34D399;
+}
+#cmd-dock #cmd-btn-payload {
+  color: #38BDF8 !important;
+}
+#cmd-dock #cmd-btn-payload.is-busy {
+  color: #34D399 !important;
 }
 #cmd-log-drawer,
 #cmd-err-banner {
-  bottom: 26px !important;
+  bottom: 28px !important;
 }
 
 /* Visually disable EXTOS Event Flash overlay while preserving underlying event logic */
@@ -863,73 +885,71 @@ body.ui-lite #cmd-dock #cmd-repo-wrap {
   cursor: pointer;
 }
 
-/* AI Provider Switcher (Gemini, Claude, ChatGPT, DeepSeek, Qwen, Kimi, Grok, AI Studio, Mistral, Z.ai, Perplexity, OpenRouter) */
+/* Icon-only AI Provider & Repo Popover Switchers */
 #cmd-dock #cmd-btn-ai-toggle {
-  min-width: 82px;
-  padding: 0 8px;
-  gap: 5px;
-  font-size: 10px !important;
-  letter-spacing: 0.3px;
+  min-width: 34px;
+  width: 34px;
+  padding: 0;
 }
-#cmd-dock #cmd-btn-ai-toggle .cmd-ai-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex: 0 0 6px;
-  background: #4285F4;
-}
-#cmd-dock #cmd-btn-ai-toggle .cmd-ai-caret {
-  font-size: 8px;
-  opacity: 0.75;
-  margin-left: 1px;
-}
-#cmd-ai-menu {
+#cmd-ai-menu,
+#cmd-repo-menu {
   position: fixed;
-  bottom: 30px;
-  right: 8px;
+  bottom: 32px;
   z-index: 2147483530;
   display: none;
-  grid-template-columns: repeat(2, minmax(112px, 1fr));
-  gap: 3px;
+  gap: 4px;
   padding: 6px;
-  background: #001538;
-  border: 1px solid #2a5599;
-  border-radius: 6px;
-  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.72);
+  background: #0D1117;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.78);
   font: 700 10px/1 ui-monospace, Menlo, Consolas, monospace;
 }
-#cmd-ai-menu.open {
+#cmd-ai-menu {
+  right: 8px;
+  grid-template-columns: repeat(4, 34px);
+}
+#cmd-repo-menu {
+  left: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+  grid-template-columns: repeat(4, 34px);
+}
+#cmd-ai-menu.open,
+#cmd-repo-menu.open {
   display: grid;
 }
-#cmd-ai-menu .cmd-ai-opt {
-  display: flex;
+#cmd-ai-menu .cmd-ai-opt,
+#cmd-repo-menu .cmd-repo-opt {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 4px;
-  background: #0a2a63;
-  color: #e6efff;
-  font: inherit;
+  justify-content: center;
+  width: 34px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  background: #161B22;
+  color: #E6EDF3;
   cursor: pointer;
-  white-space: nowrap;
-  text-align: left;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
 }
-#cmd-ai-menu .cmd-ai-opt:hover {
-  background: #143d82;
-  border-color: rgba(255, 255, 255, 0.45);
+#cmd-ai-menu .cmd-ai-opt:hover,
+#cmd-repo-menu .cmd-repo-opt:hover {
+  background: #1F2937;
+  border-color: rgba(255, 255, 255, 0.30);
+  transform: translateY(-1px);
 }
-#cmd-ai-menu .cmd-ai-opt.is-active {
-  background: #1565C0;
-  border-color: #FFFFFF;
-  color: #FFFFFF;
+#cmd-ai-menu .cmd-ai-opt.is-active,
+#cmd-repo-menu .cmd-repo-opt.is-active {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: #38BDF8;
 }
-#cmd-ai-menu .cmd-ai-opt .cmd-ai-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex: 0 0 7px;
+#cmd-ai-menu .cmd-ai-opt svg,
+#cmd-repo-menu .cmd-repo-opt svg {
+  width: 17px;
+  height: 17px;
+  display: block;
 }
 
 /* Split & fullscreen controls relocated into the bottom bar */
@@ -938,8 +958,8 @@ body.ui-lite #cmd-dock #orientBtn,
 body.ui-lite #cmd-dock .fs-btn {
   position: relative;
   z-index: 1;
-  flex: 0 0 30px !important;
-  width: 30px !important;
+  flex: 0 0 32px !important;
+  width: 32px !important;
   height: 100% !important;
   min-height: 0 !important;
   margin: 0 !important;
@@ -948,10 +968,10 @@ body.ui-lite #cmd-dock .fs-btn {
   align-items: center;
   justify-content: center;
   border: 0 !important;
-  border-right: 1px solid #2a5599 !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.10) !important;
   border-radius: 0 !important;
   background: transparent !important;
-  color: #e6efff !important;
+  color: #E6EDF3 !important;
   opacity: 1 !important;
   font-size: 13px !important;
   cursor: pointer;
@@ -959,7 +979,7 @@ body.ui-lite #cmd-dock .fs-btn {
 body.ui-lite #cmd-dock #splitBtn:hover,
 body.ui-lite #cmd-dock #orientBtn:hover,
 body.ui-lite #cmd-dock .fs-btn:hover {
-  background: rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.09) !important;
 }
 body.ui-lite #cmd-dock #splitBtn svg,
 body.ui-lite #cmd-dock #orientBtn svg {

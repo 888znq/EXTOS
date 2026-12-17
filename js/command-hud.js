@@ -4,21 +4,115 @@
 
   var GEMINI_URL = 'https://gemini.google.com/app';
   var AI_PROVIDERS = [
-    { id: 'gemini',     label: 'GEMINI',     url: GEMINI_URL,                                     match: /^https:\/\/gemini\.google\.com/i,                                             color: '#4285F4' },
-    { id: 'claude',     label: 'CLAUDE',     url: 'https://claude.ai/new',                        match: /^https:\/\/claude\.ai/i,                                                      color: '#D97757' },
-    { id: 'chatgpt',    label: 'CHATGPT',    url: 'https://chatgpt.com/',                         match: /^https:\/\/(?:chatgpt\.com|chat\.openai\.com)/i,                              color: '#10A37F' },
-    { id: 'deepseek',   label: 'DEEPSEEK',   url: 'https://chat.deepseek.com/',                   match: /^https:\/\/chat\.deepseek\.com/i,                                             color: '#4D6BFE' },
-    { id: 'qwen',       label: 'QWEN',       url: 'https://chat.qwen.ai/',                        match: /^https:\/\/(?:chat\.qwen\.ai|chat\.qwenlm\.ai|tongyi\.aliyun\.com)/i,         color: '#7C5CFF' },
-    { id: 'kimi',       label: 'KIMI',       url: 'https://www.kimi.com/',                        match: /^https:\/\/(?:www\.)?(?:kimi\.com|kimi\.ai|kimi\.moonshot\.cn)/i,             color: '#38BDF8' },
-    { id: 'grok',       label: 'GROK',       url: 'https://grok.com/',                            match: /^https:\/\/grok\.com/i,                                                       color: '#E5E7EB' },
-    { id: 'aistudio',   label: 'AI STUDIO',  url: 'https://aistudio.google.com/prompts/new_chat', match: /^https:\/\/aistudio\.google\.com/i,                                           color: '#34A853' },
-    { id: 'mistral',    label: 'MISTRAL',    url: 'https://chat.mistral.ai/chat',                 match: /^https:\/\/chat\.mistral\.ai/i,                                               color: '#F97316' },
-    { id: 'zai',        label: 'Z.AI',       url: 'https://chat.z.ai/',                           match: /^https:\/\/(?:chat\.)?z\.ai/i,                                                color: '#22D3EE' },
-    { id: 'perplexity', label: 'PERPLEXITY', url: 'https://www.perplexity.ai/',                   match: /^https:\/\/(?:www\.)?perplexity\.ai/i,                                        color: '#20B2AA' },
-    { id: 'openrouter', label: 'OPENROUTER', url: 'https://openrouter.ai/chat',                   match: /^https:\/\/openrouter\.ai/i,                                                  color: '#A855F7' }
+    {
+      id: 'gemini', label: 'Gemini', url: GEMINI_URL,
+      match: /^https:\/\/gemini\.google\.com/i, color: '#60A5FA',
+      svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c.7 5.2 4.8 9.3 10 10-5.2.7-9.3 4.8-10 10-.7-5.2-4.8-9.3-10-10 5.2-.7 9.3-4.8 10-10z" fill="#60A5FA"/><circle cx="12" cy="12" r="2.2" fill="#E0F2FE"/></svg>'
+    },
+    {
+      id: 'claude', label: 'Claude', url: 'https://claude.ai/new',
+      match: /^https:\/\/claude\.ai/i, color: '#E8835C',
+      svg: '<svg viewBox="0 0 24 24" fill="none" stroke="#E8835C" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/><circle cx="12" cy="12" r="2.5" fill="#E8835C" stroke="none"/></svg>'
+    },
+    {
+      id: 'chatgpt', label: 'ChatGPT', url: 'https://chatgpt.com/',
+      match: /^https:\/\/(?:chatgpt\.com|chat\.openai\.com)/i, color: '#10A37F',
+      svg: '<svg viewBox="0 0 24 24" fill="none" stroke="#10A37F" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2a4.3 4.3 0 0 1 4.2 3.2 4.3 4.3 0 0 1 3.7 5.8 4.3 4.3 0 0 1-1.9 6.3 4.3 4.3 0 0 1-6 1.5 4.3 4.3 0 0 1-6-1.5 4.3 4.3 0 0 1-1.9-6.3 4.3 4.3 0 0 1 3.7-5.8A4.3 4.3 0 0 1 12 3.2z"/><polygon points="12,8.4 15.1,10.2 15.1,13.8 12,15.6 8.9,13.8 8.9,10.2" stroke="#34D399" stroke-width="1.5"/></svg>'
+    },
+    {
+      id: 'deepseek', label: 'DeepSeek', url: 'https://chat.deepseek.com/',
+      match: /^https:\/\/chat\.deepseek\.com/i, color: '#6085FF',
+      svg: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 13.5c0-4.2 3.4-7 8-7 3.8 0 6.5 2 7.5 4.8 1.2-.8 2-1.9 2.3-3.1.4 2.2-.3 4.4-1.8 5.6-1.2 3.2-4.3 5.2-8.2 5.2-4.5 0-7.8-2.3-7.8-5.5z" fill="#6085FF"/><circle cx="9.2" cy="12" r="1.3" fill="#0D1117"/><path d="M6.5 16.5c2 .8 4.5.9 6.8.1" stroke="#0D1117" stroke-width="1.4" stroke-linecap="round"/></svg>'
+    },
+    {
+      id: 'qwen', label: 'Qwen', url: 'https://chat.qwen.ai/',
+      match: /^https:\/\/(?:chat\.qwen\.ai|chat\.qwenlm\.ai|tongyi\.aliyun\.com)/i, color: '#A78BFA',
+      svg: '<svg viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><polygon points="12,2.5 20,7.2 20,16.8 12,21.5 4,16.8 4,7.2"/><circle cx="12" cy="12" r="3.4" fill="#A78BFA" stroke="none"/><path d="M14.5 14.5L19.5 19.5" stroke="#DDD6FE" stroke-width="2" stroke-linecap="round"/></svg>'
+    },
+    {
+      id: 'kimi', label: 'Kimi', url: 'https://www.kimi.com/',
+      match: /^https:\/\/(?:www\.)?(?:kimi\.com|kimi\.ai|kimi\.moonshot\.cn)/i, color: '#38BDF8',
+      svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.8 3.6a8.6 8.6 0 1 0 4.6 15.2A7 7 0 0 1 15.8 3.6z" fill="#38BDF8"/><path d="M17.5 5.2l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" fill="#E0F2FE"/></svg>'
+    },
+    {
+      id: 'grok', label: 'Grok', url: 'https://grok.com/',
+      match: /^https:\/\/grok\.com/i, color: '#F3F4F6',
+      svg: '<svg viewBox="0 0 24 24" fill="none" stroke="#F3F4F6" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M16.5 6.4A7.5 7.5 0 1 0 19.4 13"/><path d="M4.5 19.5L19.8 4.2"/></svg>'
+    },
+    {
+      id: 'aistudio', label: 'AI Studio', url: 'https://aistudio.google.com/prompts/new_chat',
+      match: /^https:\/\/aistudio\.google\.com/i, color: '#34D399',
+      svg: '<svg viewBox="0 0 24 24" fill="none" stroke="#34D399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 6.5L3 12l4.5 5.5M16.5 6.5L21 12l-4.5 5.5"/><path d="M12 7.5c.4 2.4 2.1 4.1 4.5 4.5-2.4.4-4.1 2.1-4.5 4.5-.4-2.4-2.1-4.1-4.5-4.5 2.4-.4 4.1-2.1 4.5-4.5z" fill="#34D399" stroke="none"/></svg>'
+    },
+    {
+      id: 'mistral', label: 'Mistral', url: 'https://chat.mistral.ai/chat',
+      match: /^https:\/\/chat\.mistral\.ai/i, color: '#FB923C',
+      svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="4" height="4" fill="#FDE047"/><rect x="17" y="4" width="4" height="4" fill="#FDE047"/><rect x="3" y="8" width="8" height="4" fill="#FB923C"/><rect x="13" y="8" width="8" height="4" fill="#FB923C"/><rect x="3" y="12" width="18" height="4" fill="#F97316"/><rect x="3" y="16" width="4" height="4" fill="#EA580C"/><rect x="10" y="16" width="4" height="4" fill="#EA580C"/><rect x="17" y="16" width="4" height="4" fill="#EA580C"/></svg>'
+    },
+    {
+      id: 'zai', label: 'Z.ai', url: 'https://chat.z.ai/',
+      match: /^https:\/\/(?:chat\.)?z\.ai/i, color: '#22D3EE',
+      svg: '<svg viewBox="0 0 24 24" fill="none" stroke="#22D3EE" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6h14L5 18h14"/></svg>'
+    },
+    {
+      id: 'perplexity', label: 'Perplexity', url: 'https://www.perplexity.ai/',
+      match: /^https:\/\/(?:www\.)?perplexity\.ai/i, color: '#2DD4BF',
+      svg: '<svg viewBox="0 0 24 24" fill="none" stroke="#2DD4BF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M4.5 9h15v8.5h-15z"/><path d="M7.5 4.5L12 9l4.5-4.5M7.5 19.5L12 15l4.5 4.5"/></svg>'
+    },
+    {
+      id: 'openrouter', label: 'OpenRouter', url: 'https://openrouter.ai/chat',
+      match: /^https:\/\/openrouter\.ai/i, color: '#C084FC',
+      svg: '<svg viewBox="0 0 24 24" fill="none" stroke="#C084FC" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h6l4-6h6M10 12l4 6h6"/><path d="M17.5 3.5L20 6l-2.5 2.5M17.5 15.5L20 18l-2.5 2.5"/></svg>'
+    }
   ];
   var LS_AI_PROVIDER = 'extos:ai-provider-v1';
   var aiMenuOpen = false;
+  var repoMenuOpen = false;
+
+  var ICON_PENCIL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>';
+  var ICON_MIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg>';
+  var ICON_PAYLOAD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><polygon points="22,2 15,22 11,13 2,9" fill="currentColor" fill-opacity="0.22"/></svg>';
+
+  var REPO_ICONS = {
+    EXTOS:  { color: '#38BDF8', path: '<rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/>' },
+    DRVBOT: { color: '#34D399', path: '<path d="M4 18V6M8 15v-5M12 17V9M16 13V5M20 18v-7"/><path d="M3 19h18"/>' },
+    FFTBOT: { color: '#FBBF24', path: '<polygon points="13,2 4,14 11,14 10,22 20,10 13,10"/>' },
+    BCK:    { color: '#60A5FA', path: '<path d="M6.5 18h11a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 7.7 8.4 4.2 4.2 0 0 0 6.5 18z"/>' },
+    CMP:    { color: '#C084FC', path: '<polygon points="12,3 21,8 12,13 3,8"/><path d="M3 12.5l9 5 9-5M3 17l9 5 9-5"/>' },
+    FFM:    { color: '#F472B6', path: '<rect x="3" y="5" width="18" height="14" rx="2"/><polygon points="10,9 16,12 10,15" fill="currentColor" stroke="none"/>' },
+    MIP:    { color: '#2DD4BF', path: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>' },
+    MTG:    { color: '#FB923C', path: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>' },
+    OFF:    { color: '#F87171', path: '<path d="M12 3v9M7.2 6.2a7.5 7.5 0 1 0 9.6 0"/>' },
+    PTT:    { color: '#A78BFA', path: '<path d="M4.9 19.1a10 10 0 0 1 0-14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M19.1 4.9a10 10 0 0 1 0 14.2"/><circle cx="12" cy="12" r="2" fill="currentColor"/>' },
+    SYN:    { color: '#22D3EE', path: '<path d="M21 12a9 9 0 0 1-15.4 6.4M3 12a9 9 0 0 1 15.4-6.4"/><path d="M18 3v4h-4M6 21v-4h4"/>' },
+    SYS:    { color: '#818CF8', path: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>' },
+    TNL:    { color: '#F59E0B', path: '<path d="M10 13a5 5 0 0 0 7.1.3l2.6-2.6a5 5 0 0 0-7.1-7.1L11 5.2"/><path d="M14 11a5 5 0 0 0-7.1-.3L4.3 13.3a5 5 0 1 0 7.1 7.1L13 18.8"/>' }
+  };
+
+  var REPO_FALLBACK_ICONS = [
+    { color: '#38BDF8', path: '<polyline points="4,17 10,11 4,5"/><line x1="12" y1="19" x2="20" y2="19"/>' },
+    { color: '#34D399', path: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 8.5c0 4-3 5-12 5"/>' },
+    { color: '#A78BFA', path: '<path d="M12 2l8.5 5v10L12 22l-8.5-5V7L12 2z"/><path d="M12 22V12M20.5 7L12 12 3.5 7"/>' },
+    { color: '#FB923C', path: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>' },
+    { color: '#F472B6', path: '<polyline points="8,6 2,12 8,18"/><polyline points="16,6 22,12 16,18"/><line x1="14" y1="4" x2="10" y2="20"/>' },
+    { color: '#2DD4BF', path: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/>' },
+    { color: '#FBBF24', path: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.7-3.7a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>' },
+    { color: '#60A5FA', path: '<path d="M4.5 16.5c-1.5 1.3-2 5-2 5s3.7-.5 5-2c.7-.8.7-2-.1-2.8-.8-.8-2-.8-2.9-.2z"/><path d="M12 15l-3-3a22 22 0 0 1 2-4c2-2.7 5-4 8.5-4.5-.5 3.5-1.8 6.5-4.5 8.5a22 22 0 0 1-3 3z"/>' }
+  ];
+
+  function getRepoIconSvg(repoName) {
+    var key = String(repoName || '').trim().toUpperCase();
+    var spec = REPO_ICONS[key];
+    if (!spec && /(?:APK|ANDROID|VANI)/i.test(key)) {
+      spec = { color: '#A3E635', path: '<rect x="6" y="2.5" width="12" height="19" rx="2.2"/><line x1="10" y1="18" x2="14" y2="18"/>' };
+    }
+    if (!spec) {
+      var h = 0;
+      for (var i = 0; i < key.length; i++) h = ((h * 31) + key.charCodeAt(i)) >>> 0;
+      spec = REPO_FALLBACK_ICONS[h % REPO_FALLBACK_ICONS.length];
+    }
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="' + spec.color + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + spec.path + '</svg>';
+  }
   var DEFAULT_PREVIEW_URL = 'https://drvbot-bridge-888znq.onrender.com/';
   var LS_LEGACY_UI = 'split-view:cmd-legacy-ui';
   var LS_SYNCED_REPOS = 'extos:synced-repos-v1';
@@ -260,8 +354,20 @@
     return document.getElementById('viewBottom') || document.getElementById('viewTop');
   }
 
+  function setRepoMenu(open) {
+    repoMenuOpen = !!open;
+    if (repoMenuOpen && aiMenuOpen) setAiMenu(false);
+    if (!ui.repoMenu) return;
+    if (repoMenuOpen && ui.repoBtn) {
+      var r = ui.repoBtn.getBoundingClientRect();
+      ui.repoMenu.style.left = Math.max(6, Math.round(r.left)) + 'px';
+    }
+    ui.repoMenu.classList.toggle('open', repoMenuOpen);
+  }
+
   function setAiMenu(open) {
     aiMenuOpen = !!open;
+    if (aiMenuOpen && repoMenuOpen) setRepoMenu(false);
     if (!ui.aiMenu) return;
     if (aiMenuOpen && ui.aiToggleBtn) {
       var r = ui.aiToggleBtn.getBoundingClientRect();
@@ -276,11 +382,7 @@
     if (!ui.aiToggleBtn) return;
     var p = provider || getActiveAiProvider();
     ui.aiToggleBtn.setAttribute('data-ai', p.id);
-    if (ui.aiToggleDot) {
-      ui.aiToggleDot.style.background = p.color;
-      ui.aiToggleDot.style.boxShadow = '0 0 5px ' + p.color;
-    }
-    if (ui.aiToggleLabel) ui.aiToggleLabel.textContent = p.label;
+    ui.aiToggleBtn.innerHTML = p.svg || '';
     ui.aiToggleBtn.title = 'AI: ' + p.label + ' — Click to pick AI (Right-click to cycle)';
     ui.aiToggleBtn.setAttribute('aria-label', 'Switch AI provider (current: ' + p.label + ')');
     if (ui.aiMenu) {
@@ -328,11 +430,26 @@
   var REPO_SENTINEL = '__current__';
 
   function syncRepoSentinel(label) {
-    if (!ui.repoSel) return;
-    var cur = ui.repoSel.querySelector('option[value="' + REPO_SENTINEL + '"]');
-    if (!cur) return;
-    cur.textContent = label || '';
-    ui.repoSel.value = REPO_SENTINEL;
+    var name = label || 'EXTOS';
+    if (ui.repoSel) {
+      var cur = ui.repoSel.querySelector('option[value="' + REPO_SENTINEL + '"]');
+      if (cur) {
+        cur.textContent = name;
+        ui.repoSel.value = REPO_SENTINEL;
+      }
+    }
+    if (ui.repoBtn) {
+      ui.repoBtn.setAttribute('data-repo', name);
+      ui.repoBtn.innerHTML = getRepoIconSvg(name);
+      ui.repoBtn.title = 'Repo: ' + name + ' — Click to switch repo (Right-click: logs)';
+      ui.repoBtn.setAttribute('aria-label', 'Repository: ' + name);
+    }
+    if (ui.repoMenu) {
+      var opts = ui.repoMenu.querySelectorAll('.cmd-repo-opt');
+      for (var i = 0; i < opts.length; i++) {
+        opts[i].classList.toggle('is-active', String(opts[i].getAttribute('data-repo') || '').toLowerCase() === name.toLowerCase());
+      }
+    }
   }
 
   function populateRepoDropdown() {
@@ -342,6 +459,7 @@
     var sig = list.length ? list.map(function (r) { return r.name; }).join('|') : '__SYNCING__';
     if (ui.repoSel.dataset.sig !== sig) {
       ui.repoSel.textContent = '';
+      if (ui.repoMenu) ui.repoMenu.textContent = '';
       if (!list.length) {
         var ph = document.createElement('option');
         ph.value = '';
@@ -360,11 +478,30 @@
           o.value = r.name;
           o.textContent = r.name;
           ui.repoSel.appendChild(o);
+          if (ui.repoMenu) {
+            var opt = el('button', '', 'cmd-repo-opt');
+            opt.type = 'button';
+            opt.setAttribute('role', 'menuitem');
+            opt.setAttribute('data-repo', r.name);
+            opt.title = r.name;
+            opt.setAttribute('aria-label', r.name);
+            opt.innerHTML = getRepoIconSvg(r.name);
+            opt.addEventListener('click', function (ev) {
+              ev.stopPropagation();
+              setRepoMenu(false);
+              syncRepoSentinel(r.name);
+              if (window.PatchOrchestrator) window.PatchOrchestrator.selectRepo(r.name, { prime: true, switchPane: true });
+            });
+            ui.repoMenu.appendChild(opt);
+          }
         });
       }
       ui.repoSel.dataset.sig = sig;
     }
-    if (!list.length) return;
+    if (!list.length) {
+      syncRepoSentinel(active || 'EXTOS');
+      return;
+    }
     var match = active ? list.find(function (r) { return r.name.toLowerCase() === active.toLowerCase(); }) : null;
     syncRepoSentinel(match ? match.name : list[0].name);
   }
@@ -373,14 +510,15 @@
     if (!ui.modeToggleBtn) return;
     var isVoice = mode === 'voice';
     ui.modeToggleBtn.classList.toggle('is-voice', isVoice);
-    ui.modeToggleBtn.textContent = isVoice ? '\uD83C\uDFA4' : '\u270E';
+    ui.modeToggleBtn.innerHTML = isVoice ? ICON_MIC : ICON_PENCIL;
     ui.modeToggleBtn.title = isVoice
       ? 'Voice mode (mic) - click for Write mode (pencil)'
       : 'Write mode (pencil) - click for Voice mode (mic)';
     if (ui.promptInput) {
-      ui.promptInput.placeholder = isVoice
+      ui.promptInput.placeholder = '';
+      ui.promptInput.title = isVoice
         ? 'Voice drafting active... speak or edit prompt'
-        : 'Write prompt... (Enter or PAYLOAD to send)';
+        : 'Write prompt... (Enter or Send icon)';
     }
   }
 
@@ -898,42 +1036,58 @@
       ui.barFill.style.width = '0%';
     });
 
-        ui.repoWrap = el('div', 'cmd-repo-wrap');
+    ui.repoWrap = el('div', 'cmd-repo-wrap');
     ui.repoFill = el('div', 'cmd-repo-fill');
     ui.repoSel = el('select', 'cmd-repo-select');
     ui.repoSel.setAttribute('aria-label', 'Target Repository');
+    ui.repoBtn = el('button', 'cmd-repo-btn');
+    ui.repoBtn.type = 'button';
+    ui.repoBtn.innerHTML = getRepoIconSvg('EXTOS');
+    ui.repoBtn.title = 'Repository';
+    ui.repoBtn.setAttribute('aria-label', 'Switch Repository');
     ui.repoWrap.appendChild(ui.repoFill);
     ui.repoWrap.appendChild(ui.repoSel);
+    ui.repoWrap.appendChild(ui.repoBtn);
+
+    ui.repoMenu = el('div', 'cmd-repo-menu');
+    ui.repoMenu.setAttribute('role', 'menu');
+    document.body.appendChild(ui.repoMenu);
 
     ui.promptInput = el('input', 'cmd-prompt-input');
     ui.promptInput.type = 'text';
     ui.promptInput.autocomplete = 'off';
     ui.promptInput.spellcheck = false;
-    ui.promptInput.placeholder = 'Write prompt... (Enter or PAYLOAD to send)';
+    ui.promptInput.placeholder = '';
+    ui.promptInput.title = 'Write prompt... (Enter or Send icon)';
     ui.promptInput.setAttribute('aria-label', 'Prompt input');
 
-    ui.modeToggleBtn = el('button', 'cmd-btn-mode-toggle', '', '\u270E');
+    ui.modeToggleBtn = el('button', 'cmd-btn-mode-toggle');
     ui.modeToggleBtn.type = 'button';
+    ui.modeToggleBtn.innerHTML = ICON_PENCIL;
 
     ui.shotBtn = el('button', 'cmd-btn-shot');
     ui.shotBtn.type = 'button';
     ui.shotBtn.title = 'Lightshot Screenshot (Alt+Shift+S)';
     ui.shotBtn.setAttribute('aria-label', 'Lightshot Screenshot');
-    ui.shotBtn.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><defs><mask id="lsLeafCut"><rect width="24" height="24" fill="#FFFFFF"/><path d="M5.5 19.5C9 15 12.8 10.6 18 6" fill="none" stroke="#000000" stroke-width="1.6" stroke-linecap="round"/></mask></defs><path d="M5 20c1.5-5.5 4.2-10.2 8.2-13.5C15.5 4.6 18 3.6 20.5 3.5c-.2 2.8-1.2 5.7-3 8.1l-2.3-.5 1.4 1.6c-1.8 1.9-4.1 3.3-6.8 4.1l-1.5-1 .6 1.5c-1.3.4-2.6.8-3.9 2.7z" fill="#FFFFFF" mask="url(#lsLeafCut)"/><path d="M4.2 20.8L8.2 16.5" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round"/></svg>';
+    ui.shotBtn.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><defs><mask id="lsLeafCut"><rect width="24" height="24" fill="#FFFFFF"/><path d="M5.5 19.5C9 15 12.8 10.6 18 6" fill="none" stroke="#000000" stroke-width="1.6" stroke-linecap="round"/></mask></defs><path d="M5 20c1.5-5.5 4.2-10.2 8.2-13.5C15.5 4.6 18 3.6 20.5 3.5c-.2 2.8-1.2 5.7-3 8.1l-2.3-.5 1.4 1.6c-1.8 1.9-4.1 3.3-6.8 4.1l-1.5-1 .6 1.5c-1.3.4-2.6.8-3.9 2.7z" fill="#E6EDF3" mask="url(#lsLeafCut)"/><path d="M4.2 20.8L8.2 16.5" fill="none" stroke="#E6EDF3" stroke-width="1.6" stroke-linecap="round"/></svg>';
 
-    ui.payloadBtn = el('button', 'cmd-btn-payload', '', 'PAYLOAD');
+    ui.payloadBtn = el('button', 'cmd-btn-payload');
     ui.payloadBtn.type = 'button';
+    ui.payloadBtn.title = 'Send Payload (Enter)';
+    ui.payloadBtn.setAttribute('aria-label', 'Send Payload');
+    ui.payloadBtn.innerHTML = ICON_PAYLOAD;
 
     injectTelemetryStyles();
 
     var navyStyle = document.createElement('style');
     navyStyle.textContent =
-      '#cmd-dock{background:#0a2a63 !important;border-top:1px solid #1e4a8a !important;}' +
-      '#cmd-dock #cmd-prompt-input,#cmd-dock #cmd-repo-select,' +
-      '#cmd-dock button{background-color:transparent !important;border-color:#2a5599 !important;color:#e6efff !important;}' +
-      '#cmd-dock button:hover{background-color:rgba(255,255,255,0.14) !important;}' +
-      '#cmd-dock #cmd-repo-select option{background-color:#0a2a63 !important;color:#e6efff !important;}' +
-      '#cmd-dock #cmd-prompt-input::placeholder{color:#8fa9d6 !important;}';
+      '#cmd-dock{background:#0D1117 !important;border-top:1px solid rgba(255,255,255,0.12) !important;}' +
+      '#cmd-dock #cmd-prompt-input,#cmd-dock button{background-color:transparent !important;border-color:rgba(255,255,255,0.10) !important;color:#E6EDF3 !important;}' +
+      '#cmd-dock #cmd-btn-payload{color:#38BDF8 !important;}' +
+      '#cmd-dock #cmd-btn-payload.is-busy{color:#34D399 !important;}' +
+      '#cmd-dock #cmd-btn-mode-toggle.is-voice{color:#34D399 !important;}' +
+      '#cmd-dock button:hover{background-color:rgba(255,255,255,0.09) !important;}' +
+      '#cmd-dock #cmd-prompt-input::placeholder{color:rgba(230,237,243,0.35) !important;}';
     document.head.appendChild(navyStyle);
 
     ui.hcPill = el('button', 'cmd-hc-pill');
@@ -979,12 +1133,6 @@
 
     ui.aiToggleBtn = el('button', 'cmd-btn-ai-toggle');
     ui.aiToggleBtn.type = 'button';
-    ui.aiToggleDot = el('span', '', 'cmd-ai-dot');
-    ui.aiToggleLabel = el('span', '', 'cmd-ai-label', 'GEMINI');
-    ui.aiToggleCaret = el('span', '', 'cmd-ai-caret', '\u25B4');
-    ui.aiToggleBtn.appendChild(ui.aiToggleDot);
-    ui.aiToggleBtn.appendChild(ui.aiToggleLabel);
-    ui.aiToggleBtn.appendChild(ui.aiToggleCaret);
 
     ui.aiMenu = el('div', 'cmd-ai-menu');
     ui.aiMenu.setAttribute('role', 'menu');
@@ -993,12 +1141,9 @@
       opt.type = 'button';
       opt.setAttribute('role', 'menuitem');
       opt.setAttribute('data-ai', prov.id);
-      var dot = el('span', '', 'cmd-ai-dot');
-      dot.style.background = prov.color;
-      dot.style.boxShadow = '0 0 5px ' + prov.color;
-      var lbl = el('span', '', '', prov.label);
-      opt.appendChild(dot);
-      opt.appendChild(lbl);
+      opt.title = prov.label;
+      opt.setAttribute('aria-label', prov.label);
+      opt.innerHTML = prov.svg || '';
       opt.addEventListener('click', function (ev) {
         ev.stopPropagation();
         selectAiProvider(prov);
@@ -1057,6 +1202,10 @@
     });
 
     /* ===== UI-LITE (temporary, reversible; inert without body.ui-lite) ===== */
+    ui.repoBtn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      setRepoMenu(!repoMenuOpen);
+    });
     ui.aiToggleBtn.addEventListener('click', function (ev) {
       ev.stopPropagation();
       setAiMenu(!aiMenuOpen);
@@ -1067,18 +1216,26 @@
       cycleAiProvider();
     });
     document.addEventListener('click', function (ev) {
-      if (!aiMenuOpen) return;
-      if (ui.aiMenu && !ui.aiMenu.contains(ev.target) && !ui.aiToggleBtn.contains(ev.target)) {
+      if (aiMenuOpen && ui.aiMenu && !ui.aiMenu.contains(ev.target) && !ui.aiToggleBtn.contains(ev.target)) {
         setAiMenu(false);
+      }
+      if (repoMenuOpen && ui.repoMenu && !ui.repoMenu.contains(ev.target) && !ui.repoWrap.contains(ev.target)) {
+        setRepoMenu(false);
       }
     });
     document.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Escape' && aiMenuOpen) setAiMenu(false);
+      if (ev.key === 'Escape') {
+        if (aiMenuOpen) setAiMenu(false);
+        if (repoMenuOpen) setRepoMenu(false);
+      }
     });
     window.addEventListener('message', function (ev) {
       var d = ev && ev.data;
       if (!d || typeof d !== 'object') return;
-      if (d.splitViewTap && aiMenuOpen) setAiMenu(false);
+      if (d.splitViewTap) {
+        if (aiMenuOpen) setAiMenu(false);
+        if (repoMenuOpen) setRepoMenu(false);
+      }
       if (!d.aiPaneReady || typeof d.aiSite !== 'string') return;
       var s = d.aiSite.toLowerCase().trim();
       var detected = findAiProviderByUrl(/^https?:\/\//.test(s) ? s : ('https://' + s));
