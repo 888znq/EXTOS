@@ -276,3 +276,9 @@ body.cmd-hud-ready #apk-dock {
   cursor: pointer;
 }
 #cmd-cfg-card .cfg-row button.save { background: var(--cmd-green); }
+
+/* Hide HotCache pill & Logs/LIVE button so left items expand to fill freed dock space */
+#cmd-dock #cmd-hc-pill,
+#cmd-dock #cmd-btn-logs {
+  display: none !important;
+}
