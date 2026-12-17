@@ -1,14 +1,23 @@
-/* EXTOS_CMD_CENTER_V4 - Strict PatchParser + Write/Voice Orchestrator + Manual Payload Reverse Patching */
+/* EXTOS_CMD_CENTER_V5 - Map->Slice->Patch Internal Broker + StrictPatchParser + Streaming FastPath */
 (function () {
   'use strict';
 
-  var TOK_SPLIT  = '===SPLIT===';
-  var TOK_BLOCK  = '===BLOCK===';
-  var TOK_DELETE = '===DELETE===';
-  var LS_ROLLBACK = 'split-view:cmd-rollback-stack:v1';
+  var TOK_SPLIT     = '===' + 'SPLIT' + '===';
+  var TOK_BLOCK     = '===' + 'BLOCK' + '===';
+  var TOK_DELETE    = '===' + 'DELETE' + '===';
+  var TOK_PULL      = '===' + 'PULL' + '===';
+  var TOK_END_PULL  = '===' + 'END_PULL' + '===';
+  var TOK_END_PATCH = '===' + 'END_PATCH' + '===';
+
+  var LS_ROLLBACK    = 'split-view:cmd-rollback-stack:v1';
   var LS_ACTIVE_REPO = 'split-view:cmd-active-repo';
-  var MAX_RETRIES = 3;
-  var LS_LOG = 'split-view:cmd-log';
+  var LS_LOG         = 'split-view:cmd-log';
+
+  var MAX_RETRIES     = 3;
+  var MAX_PULL_HOPS   = 5;
+  var MAX_SLICE_LINES = 220;
+  var MAX_PULL_CHARS  = 20000;
+  var MAX_MAP_CHARS   = 12000;
 
   function istNow() {
     try {
@@ -32,8 +41,18 @@
       .replace(/^\.?\//, '');
   }
 
+  function fastHash(str) {
+    var s = String(str || '');
+    var h = 5381;
+    for (var i = 0; i < s.length; i++) {
+      h = ((h << 5) + h) ^ s.charCodeAt(i);
+    }
+    return (h >>> 0).toString(16);
+  }
+
   function extractCandidatePatchText(rawText) {
-    var raw = String(rawText || '').replace(/\r\n/g, '\n').replace(/^[ \t]*===END_PATCH===[ \t]*$/gm, '');
+    var endRe = new RegExp('^[ \\t]*' + TOK_END_PATCH + '[ \\t]*$', 'gm');
+    var raw = String(rawText || '').replace(/\r\n/g, '\n').replace(endRe, '');
     var lines = raw.split('\n');
     var fenced = [], cur = null;
     for (var i = 0; i < lines.length; i++) {
@@ -57,10 +76,10 @@
     var hasDel     = body.indexOf(TOK_DELETE) >= 0;
 
     if (!hasFileHdr && !hasSplit && !hasDel) {
-      return { ok: false, errorCode: 'PARSE_NO_PATCH_FOUND', error: 'No ==== FILE: ==== or ===SPLIT=== patch markers found.', failingBlockIndex: 0, failingPath: '' };
+      return { ok: false, errorCode: 'PARSE_NO_PATCH_FOUND', error: 'No ==== ' + 'FILE: ==== or ' + TOK_SPLIT + ' patch markers found.', failingBlockIndex: 0, failingPath: '' };
     }
     if (!hasFileHdr) {
-      return { ok: false, errorCode: 'MALFORMED_PATCH_BLOCK', error: 'Missing ==== FILE: <path> ==== header.', failingBlockIndex: 1, failingPath: '' };
+      return { ok: false, errorCode: 'MALFORMED_PATCH_BLOCK', error: 'Missing ==== ' + 'FILE: <path> ==== header.', failingBlockIndex: 1, failingPath: '' };
     }
 
     var fileRe  = /^[ \t]*={2,}\s*FILE:\s*(.*?)\s*={2,}[ \t]*\n?/im;
@@ -85,7 +104,7 @@
       var fp = '', rest = '';
       if (fm) { fp = cleanPath(fm[1]); rest = unit.slice(fm.index + fm[0].length); lastPath = fp; }
       else if (lastPath) { fp = lastPath; rest = unit; }
-      else { return { ok: false, errorCode: 'MALFORMED_PATCH_BLOCK', error: 'Block ' + blockIdx + ' missing ==== FILE: ====', failingBlockIndex: blockIdx, failingPath: '' }; }
+      else { return { ok: false, errorCode: 'MALFORMED_PATCH_BLOCK', error: 'Block ' + blockIdx + ' missing ==== ' + 'FILE: ====', failingBlockIndex: blockIdx, failingPath: '' }; }
 
       if (!fp || fp.indexOf('..') >= 0 || /^\/|^\s*$/.test(fp)) {
         return { ok: false, errorCode: 'MALFORMED_PATCH_BLOCK', error: 'Block ' + blockIdx + ' invalid file path.', failingBlockIndex: blockIdx, failingPath: fp };
@@ -98,7 +117,7 @@
           grouped[fp].push({ index: blockIdx, oldStr: '', newStr: TOK_DELETE, isDelete: true, raw: TOK_DELETE });
           continue;
         }
-        return { ok: false, errorCode: 'MALFORMED_PATCH_BLOCK', error: 'Block ' + blockIdx + ' (' + fp + ') missing ===SPLIT===.', failingBlockIndex: blockIdx, failingPath: fp };
+        return { ok: false, errorCode: 'MALFORMED_PATCH_BLOCK', error: 'Block ' + blockIdx + ' (' + fp + ') missing ' + TOK_SPLIT + '.', failingBlockIndex: blockIdx, failingPath: fp };
       }
 
       var oldStr = rest.slice(0, sm.index).replace(/^\n+|\n+$/g, '');
@@ -187,10 +206,10 @@
     var blockCount = 0;
     var emittedBlocks = [];
 
-    var fileLineRe = /^[ \t]*={2,}\s*FILE:\s*(.*?)\s*={2,}[ \t]*$/i;
+    var fileLineRe  = /^[ \t]*={2,}\s*FILE:\s*(.*?)\s*={2,}[ \t]*$/i;
     var splitLineRe = /^[ \t]*={3,}\s*SPLIT\s*={3,}[ \t]*$/i;
     var blockLineRe = /^[ \t]*={3,}\s*BLOCK[^=\n]*={3,}[ \t]*$/i;
-    var endLineRe = /^[ \t]*===END_PATCH===[ \t]*$/;
+    var endLineRe   = new RegExp('^[ \\t]*' + TOK_END_PATCH + '[ \\t]*$');
 
     function emitBlock(isDelete, mode) {
       if (!curPath) return;
@@ -407,12 +426,326 @@
     return { tier: 'pro', model: 'gemini-3-pro', reason: 'default_complex', cleanPrompt: cleanPrompt };
   }
 
+  /* ============================================================================
+   * V5 TOKEN-OPTIMIZED REPO MAP + INTERNAL ===PULL=== SLICE/SYMBOL/GREP ENGINE
+   * ============================================================================ */
+
+  function stripStringsForBraces(line) {
+    return String(line || '')
+      .replace(/\/\/.*$/, '')
+      .replace(/'(?:\\.|[^'\\])*'/g, "''")
+      .replace(/"(?:\\.|[^"\\])*"/g, '""')
+      .replace(/`(?:\\.|[^`\\])*`/g, '``');
+  }
+
+  function findBlockEndLine(lines, startIdx, maxScan) {
+    var depth = 0;
+    var opened = false;
+    var limit = Math.min(lines.length, startIdx + (maxScan || 350));
+    for (var i = startIdx; i < limit; i++) {
+      var clean = stripStringsForBraces(lines[i]);
+      for (var c = 0; c < clean.length; c++) {
+        var ch = clean.charCodeAt(c);
+        if (ch === 123) { depth++; opened = true; }
+        else if (ch === 125) {
+          depth--;
+          if (opened && depth <= 0) return i + 1;
+        }
+      }
+    }
+    return Math.min(lines.length, startIdx + 1);
+  }
+
+  function extractFileSymbols(filePath, text) {
+    var lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+    var syms = [];
+    var seen = {};
+    var ext = (String(filePath || '').split('.').pop() || '').toLowerCase();
+
+    function pushSym(name, startLine, endLine) {
+      if (!name || seen[name]) return;
+      seen[name] = 1;
+      syms.push({ name: name, start: startLine, end: Math.max(startLine, endLine || startLine) });
+    }
+
+    if (ext === 'js' || ext === 'mjs' || ext === 'cjs' || ext === 'ts' || ext === 'jsx' || ext === 'tsx' || ext === 'gs') {
+      var fnRe = /^[ \t]{0,8}(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(/;
+      var varFnRe = /^[ \t]{0,8}(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>|\{|\[)/;
+      var clsRe = /^[ \t]{0,6}(?:export\s+(?:default\s+)?)?class\s+([A-Za-z_$][\w$]*)/;
+      for (var i = 0; i < lines.length && syms.length < 24; i++) {
+        var ln = lines[i];
+        if (ln.length > 2000) continue;
+        var m = fnRe.exec(ln) || clsRe.exec(ln) || varFnRe.exec(ln);
+        if (m) {
+          var endL = ln.indexOf('{') >= 0 ? findBlockEndLine(lines, i, 350) : (i + 1);
+          pushSym(m[1], i + 1, endL);
+        }
+      }
+    } else if (ext === 'css') {
+      var cssRe = /^[ \t]*(@keyframes\s+[\w-]+|[#.][A-Za-z_][\w-]*)[^{]*\{/;
+      for (var c = 0; c < lines.length && syms.length < 20; c++) {
+        var cln = lines[c];
+        if (cln.length > 1000) continue;
+        var cm = cssRe.exec(cln);
+        if (cm) pushSym(cm[1].trim(), c + 1, findBlockEndLine(lines, c, 120));
+      }
+    } else if (ext === 'html' || ext === 'htm') {
+      var idRe = /\bid=["']([A-Za-z_][\w-]*)["']/g;
+      for (var h = 0; h < lines.length && syms.length < 20; h++) {
+        var hln = lines[h];
+        if (hln.length > 2000) continue;
+        if (/<style\b/i.test(hln)) pushSym('<style>', h + 1, h + 1);
+        else if (/<script\b/i.test(hln)) pushSym('<script>', h + 1, h + 1);
+        idRe.lastIndex = 0;
+        var hm;
+        while ((hm = idRe.exec(hln)) && syms.length < 20) {
+          pushSym('#' + hm[1], h + 1, h + 1);
+        }
+      }
+    } else if (ext === 'json') {
+      var jRe = /^[ \t]{0,4}"([A-Za-z0-9_$-]+)"\s*:/;
+      for (var j = 0; j < lines.length && syms.length < 18; j++) {
+        var jm = jRe.exec(lines[j]);
+        if (jm) pushSym(jm[1], j + 1, j + 1);
+      }
+    }
+
+    return syms;
+  }
+
+  function buildRepoMap(ws, maxChars) {
+    var budget = maxChars || MAX_MAP_CHARS;
+    var paths = Object.keys(ws || {}).sort();
+    var out = [];
+    var used = 0;
+    for (var i = 0; i < paths.length; i++) {
+      var fp = paths[i];
+      var content = String(ws[fp] || '').replace(/\r\n/g, '\n');
+      var lineCount = content ? content.split('\n').length : 0;
+      var syms = extractFileSymbols(fp, content).slice(0, 12);
+      var symStr = syms.map(function (s) {
+        return s.end > s.start ? (s.name + ':' + s.start + '-' + s.end) : (s.name + ':' + s.start);
+      }).join(', ');
+      var row = fp + ' (' + lineCount + 'L)' + (symStr ? ' | ' + symStr : '');
+      if (used + row.length + 1 > budget) {
+        out.push('... +' + (paths.length - i) + ' more file(s) (use grep:term to locate)');
+        break;
+      }
+      out.push(row);
+      used += row.length + 1;
+    }
+    return {
+      text: out.join('\n'),
+      fileCount: paths.length,
+      chars: used
+    };
+  }
+
+  function parsePullRequest(rawText) {
+    var raw = String(rawText || '').replace(/\r\n/g, '\n');
+    if (raw.indexOf('[EXTOS INTERNAL SLICE') >= 0) return { ok: false, specs: [] };
+    if (raw.indexOf(TOK_PULL) < 0) return { ok: false, specs: [] };
+    var startRe = new RegExp('^[ \\t]*' + TOK_PULL + '[ \\t]*$', 'm');
+    var endRe   = new RegExp('^[ \\t]*' + TOK_END_PULL + '[ \\t]*$', 'm');
+    var sm = startRe.exec(raw);
+    if (!sm) return { ok: false, specs: [] };
+    var after = raw.slice(sm.index + sm[0].length);
+    var em = endRe.exec(after);
+    var body = em ? after.slice(0, em.index) : after;
+    var hasExplicitEnd = !!em;
+
+    var lines = body.split('\n');
+    var specs = [];
+    for (var i = 0; i < lines.length; i++) {
+      var ln = lines[i].trim().replace(/^[-*]\s+/, '').replace(/^`|`$/g, '').trim();
+      if (!ln || /^```/.test(ln)) continue;
+      if (ln === TOK_END_PULL) break;
+
+      var force = false;
+      if (/^force:/i.test(ln)) {
+        force = true;
+        ln = ln.slice(6).trim();
+      }
+
+      if (/^grep:/i.test(ln)) {
+        var qRaw = ln.slice(5).trim();
+        var prefix = '';
+        var query = qRaw;
+        var colonIdx = qRaw.indexOf(':');
+        if (colonIdx > 0) {
+          var maybePath = qRaw.slice(0, colonIdx).trim();
+          if (/[/.]/.test(maybePath) && !/\s/.test(maybePath)) {
+            prefix = cleanPath(maybePath);
+            query = qRaw.slice(colonIdx + 1).trim();
+          }
+        }
+        if (query) specs.push({ kind: 'grep', prefix: prefix, query: query, force: force });
+        continue;
+      }
+
+      var rangeM = /^([^:#\s]+):(\d+)(?:-(\d+))?$/.exec(ln);
+      if (rangeM) {
+        var s1 = Math.max(1, parseInt(rangeM[2], 10) || 1);
+        var s2 = rangeM[3] ? Math.max(s1, parseInt(rangeM[3], 10) || s1) : (s1 + 40);
+        specs.push({ kind: 'range', path: cleanPath(rangeM[1]), start: s1, end: s2, force: force });
+        continue;
+      }
+
+      var symM = /^([^#\s]+)#(.+)$/.exec(ln);
+      if (symM) {
+        specs.push({ kind: 'symbol', path: cleanPath(symM[1]), symbol: symM[2].trim(), force: force });
+        continue;
+      }
+
+      var fp = cleanPath(ln);
+      if (fp && fp.indexOf('..') < 0 && !/\s/.test(fp)) {
+        specs.push({ kind: 'file', path: fp, force: force });
+      }
+    }
+
+    return { ok: specs.length > 0, hasExplicitEnd: hasExplicitEnd, specs: specs };
+  }
+
+  function findWsPath(ws, rawPath) {
+    var p = cleanPath(rawPath);
+    if (!p || !ws) return '';
+    if (Object.prototype.hasOwnProperty.call(ws, p)) return p;
+    var lo = p.toLowerCase();
+    var keys = Object.keys(ws);
+    for (var i = 0; i < keys.length; i++) {
+      if (keys[i].toLowerCase() === lo) return keys[i];
+    }
+    var baseHits = keys.filter(function (k) {
+      var kl = k.toLowerCase();
+      return kl.slice(-(lo.length + 1)) === '/' + lo;
+    });
+    return baseHits.length === 1 ? baseHits[0] : '';
+  }
+
+  function resolveSliceSpecs(repoName, ws, specs, sentSlices, turnTag) {
+    var chunks = [];
+    var totalChars = 0;
+    var resolvedCount = 0;
+    var dedupCount = 0;
+    var missingPaths = [];
+    var deferred = [];
+
+    function appendSlice(fp, lines, start1, end1, force) {
+      var s1 = Math.max(1, Math.min(lines.length, start1));
+      var e1 = Math.max(s1, Math.min(lines.length, end1));
+      var truncated = false;
+      if (e1 - s1 + 1 > MAX_SLICE_LINES) {
+        e1 = s1 + MAX_SLICE_LINES - 1;
+        truncated = true;
+      }
+      var body = lines.slice(s1 - 1, e1).join('\n');
+      var h = fastHash(body);
+      var key = fp + ':' + s1 + '-' + e1;
+      if (!force && sentSlices && sentSlices[key] && sentSlices[key].hash === h) {
+        dedupCount++;
+        chunks.push('[ALREADY IN CHAT] ' + key + ' (unchanged since ' + sentSlices[key].turn + ' — reuse exact lines from above, or prefix force: to reprint)');
+        return;
+      }
+      var hdr = '==== SLICE: ' + fp + ' (L' + s1 + '-L' + e1 + ' / ' + lines.length + 'L' + (truncated ? ', capped — pull L' + (e1 + 1) + '-L' + Math.min(lines.length, e1 + 150) + ' if needed' : '') + ') ====';
+      var block = hdr + '\n' + body;
+      if (totalChars > 0 && totalChars + block.length > MAX_PULL_CHARS) {
+        deferred.push(fp + ':' + s1 + '-' + e1);
+        return;
+      }
+      chunks.push(block);
+      totalChars += block.length;
+      resolvedCount++;
+      if (sentSlices) sentSlices[key] = { hash: h, turn: turnTag || 'earlier' };
+    }
+
+    for (var i = 0; i < specs.length; i++) {
+      var sp = specs[i];
+
+      if (sp.kind === 'grep') {
+        var qLo = sp.query.toLowerCase();
+        var prefLo = String(sp.prefix || '').toLowerCase();
+        var allPaths = Object.keys(ws || {}).sort();
+        var hits = [];
+        for (var pIdx = 0; pIdx < allPaths.length && hits.length < 30; pIdx++) {
+          var gPath = allPaths[pIdx];
+          if (prefLo && gPath.toLowerCase().indexOf(prefLo) !== 0) continue;
+          var gLines = String(ws[gPath] || '').replace(/\r\n/g, '\n').split('\n');
+          for (var lIdx = 0; lIdx < gLines.length && hits.length < 30; lIdx++) {
+            if (gLines[lIdx].toLowerCase().indexOf(qLo) >= 0) {
+              hits.push(gPath + ':L' + (lIdx + 1) + ': ' + gLines[lIdx].trim().slice(0, 140));
+            }
+          }
+        }
+        var gBlock = '==== GREP: ' + sp.query + (sp.prefix ? ' (in ' + sp.prefix + ')' : '') + ' (' + hits.length + ' hit' + (hits.length === 1 ? '' : 's') + ') ====\n' +
+          (hits.length ? hits.join('\n') : '(no matches)');
+        chunks.push(gBlock);
+        totalChars += gBlock.length;
+        resolvedCount++;
+        continue;
+      }
+
+      var fp = findWsPath(ws, sp.path);
+      if (!fp) {
+        missingPaths.push(sp.path);
+        chunks.push('[FILE NOT IN LOCAL CACHE] ' + sp.path);
+        continue;
+      }
+
+      var fileLines = String(ws[fp] || '').replace(/\r\n/g, '\n').split('\n');
+
+      if (sp.kind === 'range') {
+        appendSlice(fp, fileLines, sp.start, sp.end, sp.force);
+      } else if (sp.kind === 'symbol') {
+        var syms = extractFileSymbols(fp, ws[fp]);
+        var wantLo = sp.symbol.toLowerCase();
+        var match = syms.find(function (x) { return x.name.toLowerCase() === wantLo; })
+          || syms.find(function (x) { return x.name.toLowerCase().indexOf(wantLo) >= 0; });
+        if (match) {
+          appendSlice(fp, fileLines, Math.max(1, match.start - 3), Math.min(fileLines.length, match.end + 3), sp.force);
+        } else {
+          var firstHit = -1;
+          for (var k = 0; k < fileLines.length; k++) {
+            if (fileLines[k].toLowerCase().indexOf(wantLo) >= 0) { firstHit = k + 1; break; }
+          }
+          if (firstHit > 0) {
+            appendSlice(fp, fileLines, Math.max(1, firstHit - 15), Math.min(fileLines.length, firstHit + 45), sp.force);
+          } else {
+            chunks.push('[SYMBOL NOT FOUND] ' + fp + '#' + sp.symbol + ' — available: ' + syms.slice(0, 15).map(function (s) { return s.name + ':' + s.start + '-' + s.end; }).join(', '));
+          }
+        }
+      } else if (sp.kind === 'file') {
+        if (fileLines.length <= MAX_SLICE_LINES) {
+          appendSlice(fp, fileLines, 1, fileLines.length, sp.force);
+        } else {
+          appendSlice(fp, fileLines, 1, MAX_SLICE_LINES, sp.force);
+          var fSyms = extractFileSymbols(fp, ws[fp]);
+          if (fSyms.length) {
+            chunks.push('[SYMBOLS IN ' + fp + '] ' + fSyms.map(function (s) { return s.name + ':' + s.start + '-' + s.end; }).join(', '));
+          }
+        }
+      }
+    }
+
+    if (deferred.length) {
+      chunks.push('[BUDGET CAP REACHED] Deferred slices (request in next pull if needed): ' + deferred.join(', '));
+    }
+
+    return {
+      text: chunks.join('\n\n'),
+      resolvedCount: resolvedCount,
+      dedupCount: dedupCount,
+      missingPaths: missingPaths,
+      totalChars: totalChars
+    };
+  }
+
   window.StrictPatchParser = {
     parse: parseStrictPatch,
-    createStreamParser: createStreamingPatchParser
+    createStreamParser: createStreamingPatchParser,
+    buildRepoMap: buildRepoMap,
+    parsePullRequest: parsePullRequest
   };
-
-  var state = 'IDLE';
+var state = 'IDLE';
   var activeRepo = 'DRVBOT';
   var inputMode = 'write';
   var retryCount = 0;
@@ -421,6 +754,7 @@
   var showReask = false;
   var lastPrompt = '';
   var lastProcessedSig = '';
+  var lastPullSig = '';
   var busy = false;
   var lastErrSig = '';
   var waitTimer = 0;
@@ -435,6 +769,9 @@
   var primeSeq = 0, primeSent = false;
   var lastRoute = { tier: 'flash', model: 'gemini-3-flash', reason: 'default' };
   var streamSession = null;
+  var sentSlices = {};
+  var pullHopCount = 0;
+  var pullTurnCounter = 0;
 
   function perfNow() {
     return (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
@@ -444,6 +781,33 @@
     try {
       return (localStorage.getItem('split-view:bot-gh-token') || localStorage.getItem('split-view:gh-token') || '').trim();
     } catch (e) { return ''; }
+  }
+
+  function getDevHubUrl() {
+    try {
+      return (window.DevHubClient && typeof window.DevHubClient.getConfig === 'function' && window.DevHubClient.getConfig().url) || '';
+    } catch (e) { return ''; }
+  }
+
+  function resetSessionSlices() {
+    sentSlices = {};
+    pullHopCount = 0;
+    pullTurnCounter = 0;
+    lastPullSig = '';
+  }
+
+  function invalidateSentSlicesForPaths(paths) {
+    if (!Array.isArray(paths) || !paths.length) return;
+    var normSet = {};
+    for (var i = 0; i < paths.length; i++) {
+      var p = cleanPath(paths[i]).toLowerCase();
+      if (p) normSet[p] = 1;
+    }
+    var keys = Object.keys(sentSlices);
+    for (var k = 0; k < keys.length; k++) {
+      var fp = keys[k].split(':')[0].toLowerCase();
+      if (normSet[fp]) delete sentSlices[keys[k]];
+    }
   }
 
   function beginStreamSession(repoName, activeRunId) {
@@ -553,6 +917,8 @@
       inputMode: inputMode,
       retryCount: retryCount,
       maxRetries: MAX_RETRIES,
+      pullHopCount: pullHopCount,
+      cachedSlicesCount: Object.keys(sentSlices).length,
       progressPct: progressPct,
       statusText: statusText,
       showReask: showReask,
@@ -631,7 +997,7 @@
         }
       }
     } catch (e0) {}
-    var aiRe = /^https:\/\/(?:gemini\.google\.com|aistudio\.google\.com|claude\.ai|chatgpt\.com)\b/i;
+    var aiRe = /^https:\/\/(?:gemini\.google\.com|aistudio\.google\.com|claude\.ai|chatgpt\.com|chat\.deepseek\.com|grok\.com)\b/i;
     var frames = document.querySelectorAll('#panesWrapper .pane:not([hidden]) iframe');
     for (var i = 0; i < frames.length; i++) {
       var src = frames[i].getAttribute('src') || frames[i].src || '';
@@ -655,7 +1021,7 @@
     var w = findGeminiWin();
     if (!w) { pingGeminiPanes(); return false; }
     try { w.postMessage(msgObj, '*'); return true; } catch (e) {
-      addLog('ERR', 'postMessage to Gemini failed: ' + String((e && e.message) || e));
+      addLog('ERR', 'postMessage to AI pane failed: ' + String((e && e.message) || e));
       return false;
     }
   }
@@ -683,41 +1049,53 @@
     return inputMode;
   }
 
-  function buildFirstContextPrompt(repoName, paths) {
-    var hubUrl = '';
-    try {
-      hubUrl = (window.DevHubClient && typeof window.DevHubClient.getConfig === 'function' && window.DevHubClient.getConfig().url) || '';
-    } catch (e) {}
+  function buildFirstContextPrompt(repoName, paths, ws) {
+    var hubUrl = getDevHubUrl();
     var encRepo = encodeURIComponent(repoName);
+    var mapObj = ws ? buildRepoMap(ws, MAX_MAP_CHARS) : { text: paths.slice(0, 200).join('\n'), fileCount: paths.length };
+
     var lines = [
-      'PATCHING SESSION INIT — Active Repository: ' + repoName + ' (' + paths.length + ' files indexed).'
+      'PATCHING SESSION INIT (MAP->SLICE->PATCH v5) — Repo: ' + repoName + ' (' + mapObj.fileCount + ' files).',
+      'TOKEN RULE: Future tasks arrive WITHOUT full source code attached. Never guess OLD lines from memory.',
+      '',
+      '=== REPO MAP (file (lines) | symbol:start-end) ===',
+      mapObj.text,
+      '',
+      '=== STEP A: INTERNAL PULL (WORKS IN ANY AI PANE, ZERO WEB FETCH NEEDED) ===',
+      'Whenever you need exact code before patching, reply ONLY with a pull block (no prose, no patch):',
+      TOK_PULL,
+      'path/to/file.js:120-200',
+      'path/to/file.js#symbolName',
+      'grep:searchTerm',
+      TOK_END_PULL,
+      '(You can combine multiple lines in one pull block; EXTOS intercepts it immediately and replies with ONLY those exact lines. Previously sent unchanged slices are already in chat history—reuse them without re-pulling.)'
     ];
+
     if (hubUrl) {
       lines.push(
-        'DEV_HUB Public Bridge (Claude / ChatGPT / Gemini):',
-        '- Full skill contract: ' + hubUrl + '?action=skill',
-        '- Repo manifest: ' + hubUrl + '?action=manifest&repo=' + encRepo,
-        '- Pull live file (raw): ' + hubUrl + '?action=read&repo=' + encRepo + '&path=FILE_PATH&live=1&format=raw',
-        '- Bundle files (raw): ' + hubUrl + '?action=bundle&repo=' + encRepo + '&paths=a.js,b.js&format=raw',
-        '- 1-click patch (outside EXTOS): ' + hubUrl + '?action=patch&repo=' + encRepo + '&path=FILE_PATH&message=MSG&patch_b64=BASE64URL',
+        '',
+        '=== FALLBACK EXTERNAL DEV_HUB v3.0 URLS (ONLY IF OUTSIDE EXTOS) ===',
+        '- Map: ' + hubUrl + '?action=map&repo=' + encRepo,
+        '- Grep: ' + hubUrl + '?action=grep&repo=' + encRepo + '&q=TERM',
+        '- Slice: ' + hubUrl + '?action=slice&repo=' + encRepo + '&specs=path:1-120',
+        '- Live file: ' + hubUrl + '?action=read&repo=' + encRepo + '&path=FILE_PATH&live=1&format=raw',
+        '- 1-click patch: ' + hubUrl + '?action=patch&repo=' + encRepo + '&path=FILE_PATH&message=MSG&patch_b64=BASE64URL',
         '- 1-click rollback: ' + hubUrl + '?action=rollback&repo=' + encRepo + '&path=FILE_PATH'
       );
     }
+
     lines.push(
       '',
-      'Indexed files (' + Math.min(paths.length, 200) + '/' + paths.length + '):',
-      paths.slice(0, 200).join('\n'),
+      '=== STEP B: STRICT PATCH FORMAT (WHEN READY TO PATCH) ===',
+      'Output the ENTIRE patch inside ONE fenced code block (minimal 2-4 unique OLD context lines):',
+      '==== ' + 'FILE: <relative/path> ====',
+      '<exact unique OLD lines>',
+      TOK_SPLIT,
+      '<NEW lines>',
+      '(Separate multiple edits with ' + TOK_BLOCK + ' on its own line; every block needs its own FILE header; delete a file with ' + TOK_DELETE + '.)',
+      'Immediately after the closing triple-backtick fence, output ONLY the single line ' + TOK_END_PATCH + ' so EXTOS auto-applies, commits, and verifies.',
       '',
-      'PATCHING LOOP RULES (for all requests after this init turn):',
-      '1. READ BEFORE PATCHING: If a needed file is not attached in a request, pull it live via the DEV_HUB read URL above. Never guess OLD lines from memory.',
-      '2. STRICT PATCH FORMAT: Output the ENTIRE patch inside ONE fenced code block:',
-      '   ==== ' + 'FILE: <relative/path> ====',
-      '   <exact unique OLD lines with 3-6 surrounding context lines>',
-      '   ' + TOK_SPLIT,
-      '   <NEW lines>',
-      '   (Separate multiple blocks with ' + TOK_BLOCK + ' on its own line; every block needs its own FILE header; delete a file with ' + TOK_DELETE + '.)',
-      '3. AUTO-APPLY TRIGGER: Immediately after the closing triple-backtick fence, output ONLY the single line ===END_' + 'PATCH=== so EXTOS auto-applies, commits, and verifies the patch.',
-      '4. Do NOT edit any files on this init turn. Reply only: ' + repoName + ' ready.'
+      'Do NOT pull or edit anything on this init turn. Reply only: ' + repoName + ' ready.'
     );
     return lines.join('\n');
   }
@@ -737,14 +1115,15 @@
       cached = await U.ensureRepoLoaded(rec.id);
     }
     var paths = cached ? Object.keys(cached).sort() : [];
-    if (paths.length) return { rec: rec, paths: paths };
+    if (paths.length) return { rec: rec, paths: paths, ws: cached };
     /* syncRepo returns early (maybe empty) while another sync of this repo is running */
     for (var t = 0; t < 10 && !paths.length; t++) {
       if (t) await new Promise(function (r) { setTimeout(r, 2000); });
-      paths = Object.keys((await U.syncRepo(rec.id, false)) || {}).sort();
+      cached = (await U.syncRepo(rec.id, false)) || {};
+      paths = Object.keys(cached).sort();
     }
     if (!paths.length) throw new Error('no files pulled for ' + repoName);
-    return { rec: rec, paths: paths };
+    return { rec: rec, paths: paths, ws: cached };
   }
 
   function selectRepo(repoName, opts) {
@@ -758,6 +1137,7 @@
     showReask = false;
     retryCount = 0;
     inputMode = 'write';
+    resetSessionSlices();
 
     if (window.ExtGeminiLive && typeof window.ExtGeminiLive.pauseMic === 'function') {
       window.ExtGeminiLive.pauseMic();
@@ -776,22 +1156,23 @@
       }));
     } catch (e3) {}
 
-    addLog('INFO', 'Repo -> ' + activeRepo + ' (1st context prompt)');
+    addLog('INFO', 'Repo -> ' + activeRepo + ' (v5 Repo Map init)');
     if (opts && opts.prime === false) {
       pendingPrimeRepo = '';
       setState('IDLE', '', 0);
       return true;
     }
 
-    setState('PRIMING', 'Pulling ' + activeRepo, 25);
+    setState('PRIMING', 'Mapping ' + activeRepo, 25);
     var seq = ++primeSeq, repo = activeRepo;
     primeSent = false;
     pullRepo(repo).then(function (p) {
       if (seq !== primeSeq || state !== 'PRIMING') return;
-      addLog('OK', 'PULL ' + repo + ': ' + p.paths.length + ' files');
+      var promptTxt = buildFirstContextPrompt(repo, p.paths, p.ws);
+      addLog('OK', 'MAP ' + repo + ': ' + p.paths.length + ' files (' + promptTxt.length + 'c)');
       primeSent = true;
       lastProcessedSig = '';
-      if (postToGemini({ sendToAI: buildFirstContextPrompt(repo, p.paths), nuts: false, hubWatch: true })) {
+      if (postToGemini({ sendToAI: promptTxt, nuts: false, hubWatch: true })) {
         pendingPrimeRepo = '';
       } else {
         primeSent = false;
@@ -828,20 +1209,26 @@
     }
     var hadEmptyPrompt = !txt;
     if (!txt) {
-      txt = 'Apply the requested code change for ' + activeRepo + ' now using strict ==== FILE: <path> ====, non-empty OLD anchor, ===SPLIT===, NEW, ===BLOCK===, and ===END_PATCH=== after the closing fence.';
+      txt = 'Apply the requested code change for ' + activeRepo + ' now using strict ==== ' + 'FILE: <path> ====, non-empty OLD anchor, ' + TOK_SPLIT + ', NEW, ' + TOK_BLOCK + ', and ' + TOK_END_PATCH + ' after the closing fence.';
     }
 
     if (window.ExtGeminiLive && typeof window.ExtGeminiLive.pauseMic === 'function') {
       window.ExtGeminiLive.pauseMic();
     }
 
+    var forceInlineCode = /(?:^|\s)@code\b/i.test(txt);
+    var forceResetSlices = /(?:^|\s)@fresh\b/i.test(txt);
+    if (forceResetSlices) resetSessionSlices();
+
     lastPrompt = txt;
     lastProcessedSig = '';
+    lastPullSig = '';
     retryCount = 0;
+    pullHopCount = 0;
     lastErrSig = '';
     var id = ++runId, repo = activeRepo;
     showReask = false;
-    setState('WEB_THINKING', 'Payload -> ' + repo, 35);
+    setState('WEB_THINKING', 'Task -> ' + repo, 35);
 
     pullRepo(repo).then(function (p) {
       if (id !== runId || state !== 'WEB_THINKING') return;
@@ -849,10 +1236,26 @@
       var named = p.paths.filter(function (f) { return lo.indexOf(f.toLowerCase()) >= 0; });
       var route = classifyPatchTier(txt, named);
       lastRoute = { tier: route.tier, model: route.model, reason: route.reason };
-      var cleanTxt = route.cleanPrompt || txt;
+      var cleanTxt = (route.cleanPrompt || txt)
+        .replace(/(?:^|\s)@(?:code|fresh)\b/gi, ' ')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+
       beginStreamSession(repo, id);
-      var msg = window.UniversalRepo.buildPrompt(p.rec.id, cleanTxt, named.length ? named : undefined);
-      addLog('INFO', 'PAYLOAD [' + route.tier.toUpperCase() + '] -> ' + repo, { model: route.model, reason: route.reason, chars: msg.length });
+
+      var msg = '';
+      if (forceInlineCode) {
+        msg = window.UniversalRepo.buildPrompt(p.rec.id, cleanTxt, named.length ? named : undefined);
+      } else {
+        var hintLine = named.length ? ('Hinted file(s): ' + named.join(', ') + '\n') : '';
+        msg = [
+          '[TASK ' + repo + '] ' + cleanTxt,
+          hintLine + 'If you need exact lines/symbols not already in chat, reply ONLY with ' + TOK_PULL + ' ... ' + TOK_END_PULL + ' (e.g. path:start-end, path#symbol, or grep:term).',
+          'Otherwise reply directly with ONE fenced patch block (==== ' + 'FILE: <path> ====, unique OLD, ' + TOK_SPLIT + ', NEW) + ' + TOK_END_PATCH + '.'
+        ].join('\n');
+      }
+
+      addLog('INFO', 'PAYLOAD [' + route.tier.toUpperCase() + (forceInlineCode ? '·CODE' : '·SLIM') + '] -> ' + repo, { model: route.model, reason: route.reason, chars: msg.length });
       if (!postToGemini({ sendToAI: msg, nuts: false, hubWatch: true, modelTier: route.tier, preferredModel: route.model, preserveEditorPrompt: hadEmptyPrompt })) return halt('AI pane unreachable');
       if (promptEl) promptEl.value = '';
     }).catch(function (e) {
@@ -903,7 +1306,7 @@
       'Detail: ' + rawError + '\n' +
       (actual ? ('Actual current lines:\n' + actual + '\n') : '') +
       (committed ? 'The last patch IS committed: patch the current code only.\n\n' : 'Nothing was committed.\n\n') +
-      'Fix and resend the COMPLETE delta patch in ONE fenced code block using ==== FILE: <path> ====, non-empty OLD anchor, ===SPLIT===, NEW, ===BLOCK===, and ===END_PATCH=== after the closing fence.';
+      'Fix and resend the COMPLETE delta patch in ONE fenced code block using ==== ' + 'FILE: <path> ====, non-empty OLD anchor, ' + TOK_SPLIT + ', NEW, ' + TOK_BLOCK + ', and ' + TOK_END_PATCH + ' after the closing fence. (Or emit ' + TOK_PULL + ' if you need more lines.)';
     addLog('WARN', 'Auto-repair ' + retryCount + '/' + MAX_RETRIES + ' (' + errorCode + ')');
     lastProcessedSig = '';
     beginStreamSession(activeRepo, runId);
@@ -914,6 +1317,67 @@
     try {
       window.dispatchEvent(new CustomEvent('extos-cmd-patch-verified', { detail: { repo: repoName } }));
     } catch (e) {}
+  }
+
+  async function handleInternalPull(pullReq, rawSig, fromManualPassive) {
+    if (busy) return;
+    if (rawSig === lastPullSig) return;
+    lastPullSig = rawSig;
+    busy = true;
+    try {
+      pullHopCount++;
+      var repo = activeRepo;
+      if (pullHopCount > MAX_PULL_HOPS) {
+        addLog('WARN', 'Pull hop cap (' + MAX_PULL_HOPS + ') reached — requesting final patch');
+        var capMsg = '[EXTOS INTERNAL SLICE CAP] Maximum pull hops (' + MAX_PULL_HOPS + ') reached for this task. Produce the final patch now using the code already in chat (==== ' + 'FILE: <path> ====, OLD, ' + TOK_SPLIT + ', NEW, ' + TOK_END_PATCH + ').';
+        lastProcessedSig = '';
+        if (!postToGemini({ sendToAI: capMsg, nuts: false, hubWatch: true, modelTier: lastRoute.tier, preferredModel: lastRoute.model })) {
+          halt('AI pane unreachable');
+        }
+        return;
+      }
+
+      if (!fromManualPassive) {
+        setState('WEB_THINKING', 'Pull hop ' + pullHopCount + '/' + MAX_PULL_HOPS, 45);
+      }
+      var p = await pullRepo(repo);
+      var ws = Object.assign({}, p.ws || {});
+
+      /* Live DEV_HUB fallback for any file not yet present in local L1 cache */
+      if (window.DevHubClient && typeof window.DevHubClient.readFileLive === 'function') {
+        for (var i = 0; i < pullReq.specs.length; i++) {
+          var sp = pullReq.specs[i];
+          if (sp.path && !(sp.path in ws)) {
+            try {
+              var live = await window.DevHubClient.readFileLive(repo, sp.path);
+              if (live && live.ok && live.exists) ws[sp.path] = live.content;
+            } catch (eLive) {}
+          }
+        }
+      }
+
+      pullTurnCounter++;
+      var res = resolveSliceSpecs(repo, ws, pullReq.specs, sentSlices, 'pull#' + pullTurnCounter);
+      addLog('OK', 'INTERNAL PULL #' + pullHopCount + ' (' + repo + '): ' + res.resolvedCount + ' slice(s), ' + res.dedupCount + ' dedup, ' + res.totalChars + 'c');
+
+      var replyMsg = [
+        '[EXTOS INTERNAL SLICE #' + pullHopCount + '/' + MAX_PULL_HOPS + ' — ' + repo + ']',
+        res.text,
+        '',
+        'If you need another slice, emit ' + TOK_PULL + ' ... ' + TOK_END_PULL + '. Otherwise emit ONE fenced patch block (==== ' + 'FILE: <path> ====, unique OLD, ' + TOK_SPLIT + ', NEW) + ' + TOK_END_PATCH + '.'
+      ].join('\n');
+
+      lastProcessedSig = '';
+      if (!fromManualPassive) beginStreamSession(repo, runId);
+      if (!postToGemini({ sendToAI: replyMsg, nuts: false, hubWatch: !fromManualPassive, modelTier: lastRoute.tier, preferredModel: lastRoute.model })) {
+        if (!fromManualPassive) halt('AI pane unreachable');
+      }
+    } catch (err) {
+      addLog('ERR', 'Internal pull failed: ' + String((err && err.message) || err));
+      if (!fromManualPassive) halt('PULL_BROKER: ' + String((err && err.message) || err));
+    } finally {
+      busy = false;
+    }
   }
 
   async function processWebResponse(responseText) {
@@ -1004,6 +1468,8 @@
                 if (typeof window.UniversalRepo.applyHotDelta === 'function') {
                   window.UniversalRepo.applyHotDelta(fastRec.id, upserts, deletes);
                 }
+                invalidateSentSlicesForPaths(changedPaths);
+                pullHopCount = 0;
                 addLog('OK', 'STREAM-FASTPATH ' + changedPaths.length + ' file(s) @ ' + String(fastCommitted.sha).slice(0, 7) +
                   ' | preflight=' + streamSession.totalPreflightMs.toFixed(1) + 'ms gql=' + fastMs.toFixed(0) + 'ms');
                 changedPaths.forEach(function (cp) {
@@ -1070,12 +1536,16 @@
       }
 
       var sha = '';
+      var committedPaths = [];
       results.forEach(function (r) {
         var vd = r.execution.verified_diff || {};
         sha = vd.commit_sha || sha;
+        if (vd.path) committedPaths.push(vd.path);
         if (vd.prev_blob_sha) appliedCommits.push({ cmd_id: r.cmd_id || '', repo: vd.repo || ('888znq/' + repo), shortRepo: repo, path: vd.path, prev_blob_sha: vd.prev_blob_sha, commit_sha: vd.commit_sha || '', ts: istNow() });
         addLog('OK', 'COMMIT ' + vd.path + ' @ ' + String(vd.commit_sha || '').slice(0, 7));
       });
+      invalidateSentSlicesForPaths(committedPaths);
+      pullHopCount = 0;
       saveRollbackStack();
       showReask = false;
       if (!sha) return halt('NO_COMMIT_SHA: deploy cannot be confirmed');
@@ -1108,11 +1578,23 @@
       }
       if (busy || typeof d.aiReply !== 'string' || d.aiFinal !== true) return;
       if (state === 'BUILDING' || state === 'PATCHING' || state === 'PRIMING') return;
+
+      /* Passive internal ===PULL=== interceptor (works when typing directly into Claude/ChatGPT/Gemini chat) */
+      var passivePull = parsePullRequest(d.aiReply);
+      if (passivePull.ok && passivePull.hasExplicitEnd && !parseStrictPatch(d.aiReply).ok) {
+        var pSig = d.aiReply.length + ':' + d.aiReply.slice(0, 80) + ':' + d.aiReply.slice(-80);
+        if (pSig !== lastPullSig) {
+          clearTimeout(endTimer);
+          handleInternalPull(passivePull, pSig, true);
+          return;
+        }
+      }
+
       var mCodes = Array.isArray(d.aiCode) ? d.aiCode.filter(function (c) {
         return c && (c.indexOf(TOK_SPLIT) >= 0 || /^[ \t]*={2,}\s*FILE:/im.test(c) || c.indexOf(TOK_DELETE) >= 0);
       }) : [];
       var mFull = mCodes.length ? mCodes.join('\n' + TOK_BLOCK + '\n') : d.aiReply;
-      if (!mFull || mFull.indexOf('DIRECT MODULAR FILE MODE') >= 0 || mFull.indexOf('REVERSE PATCH ERROR') >= 0) return;
+      if (!mFull || mFull.indexOf('DIRECT MODULAR FILE MODE') >= 0 || mFull.indexOf('REVERSE PATCH ERROR') >= 0 || mFull.indexOf('PATCHING SESSION INIT') >= 0) return;
       var mSig = mFull.length + ':' + mFull.slice(0, 80) + ':' + mFull.slice(-80);
       if (mSig === lastProcessedSig) return;
       if (!parseStrictPatch(mFull).ok) return;
@@ -1162,6 +1644,17 @@
     }
 
     if (typeof d.aiReply === 'string' && d.aiFinal === true) {
+      /* Active loop ===PULL=== interceptor before patch parser */
+      if (state === 'WEB_THINKING' || state === 'RETRYING') {
+        var activePull = parsePullRequest(d.aiReply);
+        if (activePull.ok && !parseStrictPatch(d.aiReply).ok) {
+          clearTimeout(endTimer);
+          var aSig = d.aiReply.length + ':' + d.aiReply.slice(0, 80) + ':' + d.aiReply.slice(-80);
+          handleInternalPull(activePull, aSig, false);
+          return;
+        }
+      }
+
       var codes = Array.isArray(d.aiCode) ? d.aiCode.filter(function (c) {
         return c && (c.indexOf(TOK_SPLIT) >= 0 || /^[ \t]*={2,}\s*FILE:/im.test(c) || c.indexOf(TOK_DELETE) >= 0);
       }) : [];
@@ -1169,7 +1662,7 @@
       clearTimeout(endTimer);
       if (d.aiEnd === false && state !== 'PRIMING') {
         endTimer = setTimeout(function () {
-          if (parseStrictPatch(full).ok) sendRepairPrompt('CUT_OFF_REPLY', '', 0, 'Missing ===END_PATCH===');
+          if (parseStrictPatch(full).ok) sendRepairPrompt('CUT_OFF_REPLY', '', 0, 'Missing ' + TOK_END_PATCH);
           else processWebResponse(full);
         }, 8000);
         return;
@@ -1184,7 +1677,7 @@
     lastProcessedSig = '';
     setState('WEB_THINKING', 'Re-asking', 35);
     postToGemini({
-      sendToAI: 'Convert your previous answer for ' + activeRepo + ' into strictly formatted delta patch blocks inside ONE fenced code block using ==== FILE: <path> ====, non-empty OLD anchor, ===SPLIT===, NEW, ===BLOCK===, followed by ===END_PATCH===.',
+      sendToAI: 'Convert your previous answer for ' + activeRepo + ' into strictly formatted delta patch blocks inside ONE fenced code block using ==== ' + 'FILE: <path> ====, non-empty OLD anchor, ' + TOK_SPLIT + ', NEW, ' + TOK_BLOCK + ', followed by ' + TOK_END_PATCH + '.',
       nuts: false,
       hubWatch: true
     });
@@ -1193,6 +1686,7 @@
   function retryNow() {
     if (!lastPrompt) { addLog('WARN', 'No previous prompt stored.'); return; }
     retryCount = 0;
+    pullHopCount = 0;
     executePayload(lastPrompt);
   }
 
@@ -1205,6 +1699,7 @@
     if (ex.status === 'APPLIED') {
       appliedCommits.pop();
       saveRollbackStack();
+      invalidateSentSlicesForPaths([item.path]);
       addLog('OK', 'ROLLED BACK ' + item.path);
       setState('VERIFIED', '', 100);
       outcome = 'ROLLED BACK';
@@ -1243,6 +1738,8 @@
     getLastRoute: function () { return lastRoute; },
     classifyTier: classifyPatchTier,
     createStreamingPatchParser: createStreamingPatchParser,
-    feedStreamChunk: feedStreamChunk
+    feedStreamChunk: feedStreamChunk,
+    resetSessionSlices: resetSessionSlices,
+    buildRepoMap: buildRepoMap
   };
 })();
