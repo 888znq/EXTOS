@@ -209,6 +209,16 @@
     if (drawerOpen && ui.logBody) ui.logBody.scrollTop = ui.logBody.scrollHeight;
   }
 
+  var REPO_SENTINEL = '__current__';
+
+  function syncRepoSentinel(label) {
+    if (!ui.repoSel) return;
+    var cur = ui.repoSel.querySelector('option[value="' + REPO_SENTINEL + '"]');
+    if (!cur) return;
+    cur.textContent = label || '';
+    ui.repoSel.value = REPO_SENTINEL;
+  }
+
   function populateRepoDropdown() {
     if (!ui.repoSel) return;
     var active = window.PatchOrchestrator ? window.PatchOrchestrator.getActiveRepo() : '';
@@ -223,6 +233,12 @@
         ph.disabled = true;
         ui.repoSel.appendChild(ph);
       } else {
+        var cur = document.createElement('option');
+        cur.value = REPO_SENTINEL;
+        cur.hidden = true;
+        cur.disabled = true;
+        cur.style.display = 'none';
+        ui.repoSel.appendChild(cur);
         list.forEach(function (r) {
           var o = document.createElement('option');
           o.value = r.name;
@@ -234,8 +250,7 @@
     }
     if (!list.length) return;
     var match = active ? list.find(function (r) { return r.name.toLowerCase() === active.toLowerCase(); }) : null;
-    if (match && ui.repoSel.value !== match.name) ui.repoSel.value = match.name;
-    else if (!match && ui.repoSel.value !== list[0].name) ui.repoSel.value = list[0].name;
+    syncRepoSentinel(match ? match.name : list[0].name);
   }
 
   function paintModeToggle(mode) {
@@ -818,26 +833,13 @@
     }
     document.body.classList.remove('cmd-clean-ui'); try { localStorage.removeItem(LS_LEGACY_UI); } catch (e0) {}
 
-    /* Repo Dropdown: changing OR re-selecting the same repo triggers 1st context prompt */
-    var selOpen = false;
-    var selChanged = false;
+    /* Repo Dropdown: hidden sentinel option guarantees native change fires even when re-selecting the pre-selected repo */
     ui.repoSel.addEventListener('change', function () {
-      selChanged = true;
-      selOpen = false;
-      if (window.PatchOrchestrator) window.PatchOrchestrator.selectRepo(ui.repoSel.value, { prime: true, switchPane: true });
+      var chosen = ui.repoSel.value;
+      if (!chosen || chosen === REPO_SENTINEL) return;
+      syncRepoSentinel(chosen);
+      if (window.PatchOrchestrator) window.PatchOrchestrator.selectRepo(chosen, { prime: true, switchPane: true });
     });
-    ui.repoSel.addEventListener('click', function () {
-      if (!selOpen) {
-        selOpen = true;
-        selChanged = false;
-      } else {
-        selOpen = false;
-        if (!selChanged && window.PatchOrchestrator) {
-          window.PatchOrchestrator.selectRepo(ui.repoSel.value, { prime: true, switchPane: true });
-        }
-      }
-    });
-    ui.repoSel.addEventListener('blur', function () { selOpen = false; selChanged = false; });
 
     /* Prompt Input Box -> keep synced with #dev-instruction & Enter submits PAYLOAD */
     var devBox = document.getElementById('dev-instruction');
