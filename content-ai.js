@@ -1041,7 +1041,17 @@ window.addEventListener('message', function (e) {
     if (hubWatchOn) {
       FAST_DONE_IDLE_MS = 800;
     }
-    send(d.sendToAI, 0);
+    var outMsg = d.sendToAI;
+    if (d.preserveEditorPrompt === true) {
+      var curInp = findInput();
+      if (curInp) {
+        var existingTxt = (curInp.tagName === 'TEXTAREA' || curInp.tagName === 'INPUT' ? (curInp.value || '') : (curInp.innerText || curInp.textContent || '')).trim();
+        if (existingTxt && existingTxt.indexOf('DIRECT MODULAR FILE MODE') < 0 && existingTxt.indexOf('==== FILE:') < 0) {
+          outMsg = outMsg.replace(/^REQUEST:.*$/m, 'REQUEST: ' + existingTxt);
+        }
+      }
+    }
+    send(outMsg, 0);
   }
 });
   })();

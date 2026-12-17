@@ -659,3 +659,19 @@ body.cmd-hud-ready #apk-dock {
 #ls-overlay.ls-live {
   background: transparent !important;
 }
+#ls-tools.ls-compact .ls-btn {
+  width: 24px;
+  height: 24px;
+}
+#ls-tools.ls-compact .ls-btn svg {
+  width: 13px;
+  height: 13px;
+}
+#ls-tools.ls-compact #ls-color-dot {
+  width: 14px;
+  height: 14px;
+}
+#ls-tools.ls-compact .ls-sep {
+  width: 18px;
+  margin: 1px 0;
+}

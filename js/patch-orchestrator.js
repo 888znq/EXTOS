@@ -795,6 +795,7 @@
       var devBox = document.getElementById('dev-instruction');
       txt = devBox ? devBox.value.trim() : '';
     }
+    var hadEmptyPrompt = !txt;
     if (!txt) {
       txt = 'Apply the requested code change for ' + activeRepo + ' now using strict ==== FILE: <path> ====, non-empty OLD anchor, ===SPLIT===, NEW, ===BLOCK===, and ===END_PATCH=== after the closing fence.';
     }
@@ -821,7 +822,7 @@
       beginStreamSession(repo, id);
       var msg = window.UniversalRepo.buildPrompt(p.rec.id, cleanTxt, named.length ? named : undefined);
       addLog('INFO', 'PAYLOAD [' + route.tier.toUpperCase() + '] -> ' + repo, { model: route.model, reason: route.reason, chars: msg.length });
-      if (!postToGemini({ sendToAI: msg, nuts: false, hubWatch: true, modelTier: route.tier, preferredModel: route.model })) return halt('AI pane unreachable');
+      if (!postToGemini({ sendToAI: msg, nuts: false, hubWatch: true, modelTier: route.tier, preferredModel: route.model, preserveEditorPrompt: hadEmptyPrompt })) return halt('AI pane unreachable');
       if (promptEl) promptEl.value = '';
     }).catch(function (e) {
       if (id === runId) halt('PAYLOAD: ' + String((e && e.message) || e));

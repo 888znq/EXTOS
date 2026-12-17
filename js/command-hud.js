@@ -1159,27 +1159,40 @@
       dimEl.style.left = Math.max(4, Math.min(vw - 90, sel.x)) + 'px';
       dimEl.style.top = (sel.y > 24 ? sel.y - 22 : sel.y + 4) + 'px';
 
+      toolsBar.classList.remove('ls-compact');
       toolsBar.classList.add('show');
       actionsBar.classList.add('show');
 
-      var tW = toolsBar.offsetWidth || 34;
-      var tH = toolsBar.offsetHeight || 380;
       var aW = actionsBar.offsetWidth || 280;
       var aH = actionsBar.offsetHeight || 34;
-
-      var tLeft = sel.x + sel.w + 6;
-      if (tLeft + tW > vw - 4) tLeft = sel.x - tW - 6;
-      if (tLeft < 4) tLeft = vw - tW - 6;
-      var tTop = Math.max(4, Math.min(vh - tH - 4, sel.y + sel.h - tH));
-      toolsBar.style.left = Math.round(tLeft) + 'px';
-      toolsBar.style.top = Math.round(tTop) + 'px';
-
       var aTop = sel.y + sel.h + 6;
       if (aTop + aH > vh - 4) aTop = sel.y - aH - 6;
       if (aTop < 4) aTop = Math.max(4, sel.y + sel.h - aH - 6);
       var aLeft = Math.max(4, Math.min(vw - aW - 4, sel.x + sel.w - aW));
       actionsBar.style.left = Math.round(aLeft) + 'px';
       actionsBar.style.top = Math.round(aTop) + 'px';
+
+      var tW = toolsBar.offsetWidth || 34;
+      var tH = toolsBar.offsetHeight || 430;
+      var tLeft = sel.x + sel.w + 6;
+      if (tLeft + tW > vw - 4) tLeft = sel.x - tW - 6;
+      if (tLeft < 4) tLeft = vw - tW - 6;
+      var overlapsActionsX = (tLeft < aLeft + aW + 4) && (tLeft + tW + 4 > aLeft);
+      var maxBottom = overlapsActionsX ? (aTop - 6) : (vh - 4);
+      if (tH > maxBottom - 4) {
+        toolsBar.classList.add('ls-compact');
+        tW = toolsBar.offsetWidth || 28;
+        tH = toolsBar.offsetHeight || 360;
+        if (tLeft + tW > vw - 4) tLeft = vw - tW - 6;
+      }
+      var tTop = Math.min(maxBottom - tH, sel.y + sel.h - tH);
+      tTop = Math.max(4, tTop);
+      if (overlapsActionsX && tTop + tH > aTop - 4) {
+        tLeft = Math.max(4, aLeft - tW - 6);
+        tTop = Math.max(4, Math.min(vh - tH - 4, sel.y + sel.h - tH));
+      }
+      toolsBar.style.left = Math.round(tLeft) + 'px';
+      toolsBar.style.top = Math.round(tTop) + 'px';
     }
 
     function render() {
@@ -1440,6 +1453,9 @@
       if (blob) copyBlobToClipboard(blob);
       var sent = postImageToGemini(dataUrl, name);
       close();
+      if (ui.promptInput) {
+        try { ui.promptInput.focus(); } catch (e) {}
+      }
       toast(sent ? 'Screenshot attached to Gemini (+ copied to clipboard)' : 'Screenshot copied to clipboard - press Ctrl+V in AI pane');
     }
 
