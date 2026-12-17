@@ -531,7 +531,7 @@
     ui.shotBtn.type = 'button';
     ui.shotBtn.title = 'Lightshot Screenshot (Alt+Shift+S)';
     ui.shotBtn.setAttribute('aria-label', 'Lightshot Screenshot');
-    ui.shotBtn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><defs><linearGradient id="lsLeafGrad" x1="0" y1="1" x2="1" y2="0"><stop offset="0%" stop-color="#6B21A8"/><stop offset="55%" stop-color="#A855F7"/><stop offset="100%" stop-color="#E879F9"/></linearGradient></defs><path d="M5 20c1.5-5.5 4.2-10.2 8.2-13.5C15.5 4.6 18 3.6 20.5 3.5c-.2 2.8-1.2 5.7-3 8.1l-2.3-.5 1.4 1.6c-1.8 1.9-4.1 3.3-6.8 4.1l-1.5-1 .6 1.5c-1.3.4-2.6.8-3.9 2.7z" fill="url(#lsLeafGrad)" stroke="#FFFFFF" stroke-width="1.35" stroke-linejoin="round"/><path d="M4.5 20.5C8 15.5 12.2 10.8 18 6" fill="none" stroke="#FFFFFF" stroke-width="1.3" stroke-linecap="round"/></svg>';
+    ui.shotBtn.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><defs><mask id="lsLeafCut"><rect width="24" height="24" fill="#FFFFFF"/><path d="M5.5 19.5C9 15 12.8 10.6 18 6" fill="none" stroke="#000000" stroke-width="1.6" stroke-linecap="round"/></mask></defs><path d="M5 20c1.5-5.5 4.2-10.2 8.2-13.5C15.5 4.6 18 3.6 20.5 3.5c-.2 2.8-1.2 5.7-3 8.1l-2.3-.5 1.4 1.6c-1.8 1.9-4.1 3.3-6.8 4.1l-1.5-1 .6 1.5c-1.3.4-2.6.8-3.9 2.7z" fill="#FFFFFF" mask="url(#lsLeafCut)"/><path d="M4.2 20.8L8.2 16.5" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round"/></svg>';
 
     ui.payloadBtn = el('button', 'cmd-btn-payload', '', 'PAYLOAD');
     ui.payloadBtn.type = 'button';

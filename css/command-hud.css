@@ -675,3 +675,133 @@ body.cmd-hud-ready #apk-dock {
   width: 18px;
   margin: 1px 0;
 }
+
+/* Compact top tab strip, address toolbar & bottom command dock for maximum pane height */
+#frame .cr-strip {
+  flex: 0 0 22px !important;
+  height: 22px !important;
+  min-height: 22px !important;
+}
+#frame .bb-tabbar {
+  height: 22px !important;
+}
+#frame #tabBar .bb-tab,
+#frame #tabBar .bb-tab:hover,
+#frame #tabBar .bb-tab.active,
+#frame #tabBar .bb-tab.active:hover {
+  height: 22px !important;
+  padding: 0 6px 0 10px !important;
+  gap: 5px !important;
+  font-size: 11px !important;
+  line-height: 1 !important;
+}
+#frame .bb-tab-ico {
+  flex: 0 0 12px !important;
+  width: 12px !important;
+  height: 12px !important;
+  font-size: 8px !important;
+}
+#frame .bb-tab-x {
+  flex: 0 0 14px !important;
+  width: 14px !important;
+  height: 14px !important;
+  font-size: 12px !important;
+}
+#frame .bb-tab-new {
+  flex: 0 0 18px !important;
+  width: 18px !important;
+  height: 18px !important;
+  margin: 0 0 2px 3px !important;
+  font-size: 15px !important;
+}
+
+#frame #taskbarMain {
+  flex: 0 0 28px !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 4px !important;
+}
+#frame #taskbarMain .taskbar-left > .bb-navrow {
+  height: 28px !important;
+}
+#frame #taskbarMain .bb-half > .bb-btn,
+#frame #splitBtn {
+  flex: 0 0 24px !important;
+  width: 24px !important;
+  height: 24px !important;
+}
+#frame #taskbarMain .bb-half > .bb-btn svg,
+#frame #splitBtn svg {
+  width: 15px !important;
+  height: 15px !important;
+}
+#frame #taskbarMain .bb-omni,
+#frame #taskbarMain .bb-omni:hover,
+#frame #taskbarMain .bb-omni:focus-within {
+  height: 22px !important;
+  padding: 0 3px 0 8px !important;
+  gap: 5px !important;
+}
+#frame .cr-g,
+#frame .cr-g svg {
+  flex: 0 0 13px !important;
+  width: 13px !important;
+  height: 13px !important;
+}
+#frame #taskbarMain .bb-omni input {
+  font-size: 12px !important;
+  line-height: 1 !important;
+}
+#frame #taskbarMain .bb-omni .bb-btn {
+  flex: 0 0 20px !important;
+  width: 20px !important;
+  height: 20px !important;
+  font-size: 13px !important;
+}
+#frame #taskbarMain .bb-omni .bb-btn svg {
+  width: 14px !important;
+  height: 14px !important;
+}
+#frame #taskbarMain .zoom-btn,
+#frame #taskbarMain #paneDlBtn,
+#frame #taskbarMain #orientBtn,
+#frame #taskbarMain .fs-btn {
+  width: 24px !important;
+  height: 24px !important;
+  font-size: 13px !important;
+}
+
+#cmd-dock {
+  flex: 0 0 26px !important;
+  height: 26px !important;
+  min-height: 26px !important;
+}
+#cmd-dock #cmd-repo-wrap {
+  min-width: 92px;
+}
+#cmd-dock #cmd-repo-select {
+  min-width: 92px;
+  padding: 0 6px;
+  font-size: 10px !important;
+}
+#cmd-dock #cmd-prompt-input {
+  font-size: 11px !important;
+  padding: 0 8px;
+}
+#cmd-dock button {
+  padding: 0 9px;
+  font-size: 10px !important;
+}
+#cmd-dock #cmd-btn-mode-toggle {
+  min-width: 30px;
+  padding: 0 7px;
+  font-size: 12px !important;
+}
+#cmd-dock #cmd-btn-shot {
+  min-width: 30px;
+  padding: 0 7px;
+}
+#cmd-log-drawer,
+#cmd-err-banner {
+  bottom: 26px !important;
+}
