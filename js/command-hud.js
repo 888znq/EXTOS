@@ -3,6 +3,12 @@
   'use strict';
 
   var GEMINI_URL = 'https://gemini.google.com/app';
+  var AI_PROVIDERS = [
+    { id: 'gemini',  label: 'GEMINI',  url: GEMINI_URL,              match: /^https:\/\/gemini\.google\.com/i },
+    { id: 'claude',  label: 'CLAUDE',  url: 'https://claude.ai/new', match: /^https:\/\/claude\.ai/i },
+    { id: 'chatgpt', label: 'CHATGPT', url: 'https://chatgpt.com/',  match: /^https:\/\/(?:chatgpt\.com|chat\.openai\.com)/i }
+  ];
+  var LS_AI_PROVIDER = 'extos:ai-provider-v1';
   var DEFAULT_PREVIEW_URL = 'https://drvbot-bridge-888znq.onrender.com/';
   var LS_LEGACY_UI = 'split-view:cmd-legacy-ui';
   var LS_SYNCED_REPOS = 'extos:synced-repos-v1';
@@ -199,7 +205,71 @@
     }
     if (right) {
       var rSrc = right.getAttribute('src') || '';
-      if (!/^https:\/\/gemini\.google\.com/i.test(rSrc)) loadUrlIntoFrame(right, GEMINI_URL);
+      var curAi = getActiveAiProvider();
+      var isKnownAi = AI_PROVIDERS.some(function (p) { return p.match.test(rSrc); });
+      if (!isKnownAi) loadUrlIntoFrame(right, curAi.url);
+    }
+  }
+
+  function findAiProviderById(id) {
+    for (var i = 0; i < AI_PROVIDERS.length; i++) {
+      if (AI_PROVIDERS[i].id === id) return AI_PROVIDERS[i];
+    }
+    return AI_PROVIDERS[0];
+  }
+
+  function findAiProviderByUrl(url) {
+    var s = String(url || '');
+    for (var i = 0; i < AI_PROVIDERS.length; i++) {
+      if (AI_PROVIDERS[i].match.test(s)) return AI_PROVIDERS[i];
+    }
+    return null;
+  }
+
+  function getActiveAiProvider() {
+    var saved = '';
+    try { saved = localStorage.getItem(LS_AI_PROVIDER) || ''; } catch (e) {}
+    return findAiProviderById(saved || 'gemini');
+  }
+
+  function getAiTargetFrame() {
+    try {
+      if (window.__aiPaneKey && typeof panes !== 'undefined' && panes && panes[window.__aiPaneKey] && panes[window.__aiPaneKey].view) {
+        return panes[window.__aiPaneKey].view;
+      }
+    } catch (e) {}
+    var frames = document.querySelectorAll('iframe.pane-view, #viewBottom, #viewTop');
+    for (var i = 0; i < frames.length; i++) {
+      var src = frames[i].getAttribute('src') || frames[i].src || '';
+      if (findAiProviderByUrl(src) || (typeof window.__isAiUrl === 'function' && window.__isAiUrl(src))) {
+        return frames[i];
+      }
+    }
+    return document.getElementById('viewBottom') || document.getElementById('viewTop');
+  }
+
+  function syncAiToggleUi(provider) {
+    if (!ui.aiToggleBtn) return;
+    var p = provider || getActiveAiProvider();
+    var idx = AI_PROVIDERS.indexOf(p);
+    var next = AI_PROVIDERS[(idx + 1) % AI_PROVIDERS.length];
+    ui.aiToggleBtn.setAttribute('data-ai', p.id);
+    if (ui.aiToggleLabel) ui.aiToggleLabel.textContent = p.label;
+    ui.aiToggleBtn.title = 'AI: ' + p.label + ' — Click to switch to ' + next.label;
+    ui.aiToggleBtn.setAttribute('aria-label', 'Switch AI provider (current: ' + p.label + ', next: ' + next.label + ')');
+  }
+
+  function cycleAiProvider() {
+    var frame = getAiTargetFrame();
+    var curSrc = frame ? (frame.getAttribute('src') || frame.src || '') : '';
+    var cur = findAiProviderByUrl(curSrc) || getActiveAiProvider();
+    var idx = AI_PROVIDERS.indexOf(cur);
+    var next = AI_PROVIDERS[(idx + 1) % AI_PROVIDERS.length];
+    try { localStorage.setItem(LS_AI_PROVIDER, next.id); } catch (e) {}
+    syncAiToggleUi(next);
+    if (frame) {
+      loadUrlIntoFrame(frame, next.url);
+      if (window.PatchOrchestrator) window.PatchOrchestrator.addLog('INFO', 'AI pane -> ' + next.label + ' (' + next.url + ')');
     }
   }
 
@@ -815,10 +885,18 @@
     ui.tabsBtn.appendChild(ui.tabsDot);
     ui.tabsBtn.appendChild(ui.tabsCount);
 
+    ui.aiToggleBtn = el('button', 'cmd-btn-ai-toggle');
+    ui.aiToggleBtn.type = 'button';
+    ui.aiToggleDot = el('span', '', 'cmd-ai-dot');
+    ui.aiToggleLabel = el('span', '', 'cmd-ai-label', 'GEMINI');
+    ui.aiToggleBtn.appendChild(ui.aiToggleDot);
+    ui.aiToggleBtn.appendChild(ui.aiToggleLabel);
+    syncAiToggleUi(getActiveAiProvider());
+
     ui.logsBtn = el('button', 'cmd-btn-logs', '', 'LOGS');
     ui.logsBtn.type = 'button';
 
-    [ui.barFill, pTrack, ui.repoWrap, ui.promptInput, ui.modeToggleBtn, ui.shotBtn, ui.tabsBtn, ui.payloadBtn, ui.hcPill, ui.logsBtn]
+    [ui.barFill, pTrack, ui.repoWrap, ui.promptInput, ui.aiToggleBtn, ui.modeToggleBtn, ui.shotBtn, ui.tabsBtn, ui.payloadBtn, ui.hcPill, ui.logsBtn]
       .forEach(function (n) { ui.dock.appendChild(n); });
     ui.stageBar = el('div', 'cmd-stage');
     frame.appendChild(ui.stageBar);
@@ -876,18 +954,34 @@
       if (!repoNow || repoNow === REPO_SENTINEL) return;
       PO.selectRepo(repoNow, { prime: true, switchPane: false });
     });
-    /* Move the two existing split controls (same nodes, same listeners) into the bottom bar */
+    ui.aiToggleBtn.addEventListener('click', cycleAiProvider);
+    window.addEventListener('message', function (ev) {
+      var d = ev && ev.data;
+      if (!d || typeof d !== 'object' || !d.aiPaneReady || typeof d.aiSite !== 'string') return;
+      var s = d.aiSite.toLowerCase();
+      var detected = s.indexOf('claude') >= 0 ? findAiProviderById('claude')
+        : (s.indexOf('chatgpt') >= 0 || s.indexOf('openai') >= 0) ? findAiProviderById('chatgpt')
+        : s.indexOf('gemini') >= 0 ? findAiProviderById('gemini') : null;
+      if (detected) {
+        try { localStorage.setItem(LS_AI_PROVIDER, detected.id); } catch (e) {}
+        syncAiToggleUi(detected);
+      }
+    });
+
+    /* Move the split & fullscreen controls (same nodes, same listeners) into the bottom bar */
     (function relocateSplitControls() {
       if (!document.body.classList.contains('ui-lite')) return;
       var tries = 0;
       (function tick() {
         var sb = document.getElementById('splitBtn');
         var ob = document.getElementById('orientBtn');
-        [sb, ob].forEach(function (n) {
+        var fsb = document.querySelector('.fs-btn');
+        [sb, ob, fsb].forEach(function (n) {
           if (n && n.parentNode !== ui.dock) ui.dock.insertBefore(n, ui.payloadBtn);
         });
-        if ((!sb || !ob) && ++tries < 40) setTimeout(tick, 400);
+        if ((++tries < 15) || ((!sb || !ob || !fsb) && tries < 40)) setTimeout(tick, 400);
       })();
+      setTimeout(function () { try { window.dispatchEvent(new Event('resize')); } catch (e) {} }, 40);
     })();
 
     ui.shotBtn.addEventListener('click', function () {

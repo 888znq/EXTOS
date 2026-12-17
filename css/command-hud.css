@@ -832,7 +832,10 @@ html > [data-extos-event-flash-hidden="1"] {
    Restore the original UI: remove the line adding 'ui-lite' to <body> in js/command-hud.js
    (and reload). Nothing below deletes any element or handler. */
 
-/* Top toolbar: URL bar (+ star/downloads inside it), reload, back, forward, top tab button */
+/* Top chrome area (tab strip, top toolbar, bookmarks bar): hidden so panes start at the top edge */
+body.ui-lite #frame > .cr-strip,
+body.ui-lite #frame > #taskbarMain,
+body.ui-lite #frame > #bmBar,
 body.ui-lite #frame #taskbarMain #navBack,
 body.ui-lite #frame #taskbarMain #navFwd,
 body.ui-lite #frame #taskbarMain #navReload,
@@ -867,9 +870,40 @@ body.ui-lite #cmd-dock #cmd-repo-wrap::after {
   display: none !important;
 }
 
-/* Split controls relocated into the bottom bar */
+/* AI Provider Toggle (Gemini / Claude / ChatGPT) */
+#cmd-dock #cmd-btn-ai-toggle {
+  min-width: 72px;
+  padding: 0 8px;
+  gap: 5px;
+  font-size: 10px !important;
+  letter-spacing: 0.3px;
+}
+#cmd-dock #cmd-btn-ai-toggle .cmd-ai-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 6px;
+  background: #4285F4;
+}
+#cmd-dock #cmd-btn-ai-toggle[data-ai="gemini"] .cmd-ai-dot {
+  background: #4285F4;
+  box-shadow: 0 0 5px rgba(66, 133, 244, 0.8);
+}
+#cmd-dock #cmd-btn-ai-toggle[data-ai="claude"] .cmd-ai-dot {
+  background: #D97757;
+  box-shadow: 0 0 5px rgba(217, 119, 87, 0.85);
+}
+#cmd-dock #cmd-btn-ai-toggle[data-ai="chatgpt"] .cmd-ai-dot {
+  background: #10A37F;
+  box-shadow: 0 0 5px rgba(16, 163, 127, 0.85);
+}
+
+/* Split & fullscreen controls relocated into the bottom bar */
 body.ui-lite #cmd-dock #splitBtn,
-body.ui-lite #cmd-dock #orientBtn {
+body.ui-lite #cmd-dock #orientBtn,
+body.ui-lite #cmd-dock .fs-btn {
+  position: relative;
+  z-index: 1;
   flex: 0 0 30px !important;
   width: 30px !important;
   height: 100% !important;
@@ -880,12 +914,18 @@ body.ui-lite #cmd-dock #orientBtn {
   align-items: center;
   justify-content: center;
   border: 0 !important;
-  border-left: 1px solid #FFFFFF !important;
+  border-right: 1px solid #2a5599 !important;
   border-radius: 0 !important;
   background: #0a2a63 !important;
   color: #e6efff !important;
+  opacity: 1 !important;
   font-size: 13px !important;
   cursor: pointer;
+}
+body.ui-lite #cmd-dock #splitBtn:hover,
+body.ui-lite #cmd-dock #orientBtn:hover,
+body.ui-lite #cmd-dock .fs-btn:hover {
+  background: #143d82 !important;
 }
 body.ui-lite #cmd-dock #splitBtn svg,
 body.ui-lite #cmd-dock #orientBtn svg {
@@ -893,3 +933,11 @@ body.ui-lite #cmd-dock #orientBtn svg {
   height: 15px !important;
   display: block;
 }
+body.ui-lite #cmd-dock .fs-btn svg {
+  width: 15px !important;
+  height: 15px !important;
+}
+body.ui-lite #cmd-dock .fs-btn .ico-enter { display: block; }
+body.ui-lite #cmd-dock .fs-btn .ico-exit { display: none; }
+html.is-fs body.ui-lite #cmd-dock .fs-btn .ico-enter { display: none; }
+html.is-fs body.ui-lite #cmd-dock .fs-btn .ico-exit { display: block; }
