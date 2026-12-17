@@ -1110,8 +1110,10 @@ window.addEventListener('message', function (e) {
       ],
       composer: [
         'input-container',
+        'input-area-v2',
         '.input-area-container',
-        '.bottom-container'
+        '.bottom-container',
+        'fieldset'
       ],
       clutter: [
         'hallucination-disclaimer',
@@ -1211,7 +1213,7 @@ window.addEventListener('message', function (e) {
   var siteChrome = SITE_CHROME_HINTS[knownHost] || { model: [], sidebar: [], sidebarEl: ['aside', 'nav'], composer: [], clutter: ['header'] };
 
   var UNIVERSAL_CSS = [
-    ':root, html[data-extos-theme="obsidian"], html[data-extos-theme="obsidian"] body {',
+    ':root, html[data-extos-theme="obsidian"], html[data-extos-theme="obsidian"] body, html[data-extos-theme="obsidian"] body.light-theme, html[data-extos-theme="obsidian"] .light-theme, html[data-extos-theme="obsidian"] [data-theme="light"] {',
     '  color-scheme: dark !important;',
     '  --extos-bg: #0D1117;',
     '  --extos-surface: #161B22;',
@@ -1281,6 +1283,7 @@ window.addEventListener('message', function (e) {
     /* Unified Obsidian Slate canvas */
     'html[data-extos-theme="obsidian"],',
     'html[data-extos-theme="obsidian"] body,',
+    'html[data-extos-theme="obsidian"] app-root,',
     'html[data-extos-theme="obsidian"] main,',
     'html[data-extos-theme="obsidian"] [role="main"],',
     'html[data-extos-theme="obsidian"] chat-app,',
@@ -1289,9 +1292,14 @@ window.addEventListener('message', function (e) {
     'html[data-extos-theme="obsidian"] chat-window,',
     'html[data-extos-theme="obsidian"] chat-window-content,',
     'html[data-extos-theme="obsidian"] infinite-scroller,',
+    'html[data-extos-theme="obsidian"] zero-state,',
+    'html[data-extos-theme="obsidian"] modular-zero-state,',
+    'html[data-extos-theme="obsidian"] .conversation-container,',
+    'html[data-extos-theme="obsidian"] .content-container,',
     'html[data-extos-theme="obsidian"] .chat-history,',
     'html[data-extos-theme="obsidian"] .mat-drawer-container,',
     'html[data-extos-theme="obsidian"] .mat-drawer-content {',
+    '  background: #0D1117 !important;',
     '  background-color: #0D1117 !important;',
     '  background-image: none !important;',
     '  color: #E6EDF3 !important;',
@@ -1711,6 +1719,28 @@ window.addEventListener('message', function (e) {
     }
   }
 
+  function createSvgEl(tag, attrs) {
+    var el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    if (attrs) {
+      var ks = Object.keys(attrs);
+      for (var i = 0; i < ks.length; i++) el.setAttribute(ks[i], attrs[ks[i]]);
+    }
+    return el;
+  }
+
+  function makeSidebarIconSvg() {
+    var svg = createSvgEl('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+    svg.appendChild(createSvgEl('rect', { x: '3', y: '4', width: '18', height: '16', rx: '2' }));
+    svg.appendChild(createSvgEl('line', { x1: '9', y1: '4', x2: '9', y2: '20' }));
+    return svg;
+  }
+
+  function makeChevronIconSvg() {
+    var svg = createSvgEl('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+    svg.appendChild(createSvgEl('polyline', { points: '6,9 12,15 18,9' }));
+    return svg;
+  }
+
   function ensureTopbar() {
     if (!document.body) return;
     if (!document.getElementById(BACKDROP_ID)) {
@@ -1729,7 +1759,7 @@ window.addEventListener('message', function (e) {
       sbBtn.type = 'button';
       sbBtn.title = 'Chats History & Settings';
       sbBtn.setAttribute('aria-label', 'Toggle chat history and settings sidebar');
-      sbBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>';
+      sbBtn.appendChild(makeSidebarIconSvg());
       sbBtn.addEventListener('click', function (ev) {
         ev.preventDefault();
         ev.stopPropagation();
@@ -1741,7 +1771,10 @@ window.addEventListener('message', function (e) {
       mdlBtn.type = 'button';
       mdlBtn.title = 'Select AI Model';
       mdlBtn.setAttribute('aria-label', 'Select AI Model');
-      mdlBtn.innerHTML = '<span class="extos-model-name"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6,9 12,15 18,9"/></svg>';
+      var mdlSpan = document.createElement('span');
+      mdlSpan.className = 'extos-model-name';
+      mdlBtn.appendChild(mdlSpan);
+      mdlBtn.appendChild(makeChevronIconSvg());
       mdlBtn.addEventListener('click', function (ev) {
         ev.preventDefault();
         ev.stopPropagation();
@@ -1781,15 +1814,20 @@ window.addEventListener('message', function (e) {
 
   function tagUniversalCleanDom() {
     if (!aiActivated) return;
-    ensureStyle();
-    if (cleanSuspended) {
-      document.documentElement.removeAttribute('data-extos-clean');
-      return;
-    }
-    var input = findInput();
-    if (!input) return;
+    try {
+      ensureStyle();
+      if (document.body && document.body.classList && document.body.classList.contains('light-theme')) {
+        document.body.classList.remove('light-theme');
+        document.body.classList.add('dark-theme');
+      }
+      if (cleanSuspended) {
+        document.documentElement.removeAttribute('data-extos-clean');
+        return;
+      }
+      var input = findInput();
+      if (!input) return;
 
-    document.documentElement.setAttribute('data-extos-clean', '1');
+      document.documentElement.setAttribute('data-extos-clean', '1');
 
     /* Tag composer root */
     var comp = findComposerRoot(input);
@@ -1844,7 +1882,8 @@ window.addEventListener('message', function (e) {
       }
     }
 
-    ensureTopbar();
+      ensureTopbar();
+    } catch (eUi) {}
   }
 
   function scheduleUiScan() {
