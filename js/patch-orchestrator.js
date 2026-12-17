@@ -1291,7 +1291,7 @@ var state = 'IDLE';
     lastErrSig = '';
     var id = ++runId, repo = activeRepo;
     showReask = false;
-    setState('WEB_THINKING', 'Task -> ' + repo, 35);
+    setState('WEB_THINKING', 'Task -> ' + repo, 14);
 
     pullRepo(repo).then(function (p) {
       if (id !== runId || state !== 'WEB_THINKING') return;
@@ -1323,6 +1323,7 @@ var state = 'IDLE';
 
       addLog('INFO', 'PAYLOAD [' + route.tier.toUpperCase() + (forceInlineCode ? '·CODE' : '·SLIM') + '] -> ' + repo, { model: route.model, reason: route.reason, chars: msg.length });
       if (!postToGemini({ sendToAI: msg, nuts: false, hubWatch: true, modelTier: route.tier, preferredModel: route.model, preserveEditorPrompt: hadEmptyPrompt })) return halt('AI pane unreachable');
+      setState('WEB_THINKING', 'AI thinking -> ' + repo, 22);
       if (promptEl) promptEl.value = '';
     }).catch(function (e) {
       if (id === runId) halt('PAYLOAD: ' + String((e && e.message) || e));
@@ -1563,9 +1564,8 @@ var state = 'IDLE';
         return;
       }
 
-      if (!fromManualPassive) {
-        setState('WEB_THINKING', 'Pull hop ' + pullHopCount + '/' + MAX_PULL_HOPS, 45);
-      }
+      var pullPct = Math.min(58, Math.max(progressPct || 0, 28 + pullHopCount * 6));
+      setState('WEB_THINKING', 'Pull hop ' + pullHopCount + '/' + MAX_PULL_HOPS, pullPct);
       var p = await pullRepo(repo);
       var ws = Object.assign({}, p.ws || {});
 
@@ -1602,7 +1602,7 @@ var state = 'IDLE';
       ].join('\n');
 
       lastProcessedSig = '';
-      if (!fromManualPassive) beginStreamSession(repo, runId);
+      beginStreamSession(repo, runId);
       if (postToGemini({ sendToAI: replyMsg, nuts: false, hubWatch: true, modelTier: lastRoute.tier, preferredModel: lastRoute.model })) {
         lastPullSig = rawSig;
         lastPullAt = Date.now();
@@ -1819,10 +1819,17 @@ var state = 'IDLE';
     if (isManualPassive) {
       if (d.aiStreaming === true) {
         clearTimeout(endTimer);
+        if (state !== 'BUILDING' && state !== 'PATCHING' && state !== 'PRIMING') {
+          try { window.dispatchEvent(new CustomEvent('extos-cmd-manual-stream', { detail: { streaming: true } })); } catch (eMs) {}
+        }
         return;
       }
       if (busy || typeof d.aiReply !== 'string' || d.aiFinal !== true) return;
       if (state === 'BUILDING' || state === 'PATCHING' || state === 'PRIMING') return;
+
+      var clearManualBar = function () {
+        try { window.dispatchEvent(new CustomEvent('extos-cmd-manual-stream', { detail: { streaming: false } })); } catch (eMc) {}
+      };
 
       /* Passive internal ===PULL=== interceptor (works when typing directly into Claude/ChatGPT/Gemini chat) */
       var passivePull = parsePullRequest(d.aiReply);
@@ -1839,10 +1846,10 @@ var state = 'IDLE';
         return c && (c.indexOf(TOK_SPLIT) >= 0 || /^[ \t]*={2,}\s*FILE:/im.test(c) || c.indexOf(TOK_DELETE) >= 0);
       }) : [];
       var mFull = mCodes.length ? mCodes.join('\n' + TOK_BLOCK + '\n') : d.aiReply;
-      if (!mFull || mFull.indexOf('DIRECT MODULAR FILE MODE') >= 0 || mFull.indexOf('REVERSE PATCH ERROR') >= 0 || mFull.indexOf('PATCHING SESSION INIT') >= 0) return;
+      if (!mFull || mFull.indexOf('DIRECT MODULAR FILE MODE') >= 0 || mFull.indexOf('REVERSE PATCH ERROR') >= 0 || mFull.indexOf('PATCHING SESSION INIT') >= 0) { clearManualBar(); return; }
       var mSig = mFull.length + ':' + mFull.slice(0, 80) + ':' + mFull.slice(-80);
-      if (mSig === lastProcessedSig) return;
-      if (!parseStrictPatch(mFull).ok) return;
+      if (mSig === lastProcessedSig) { clearManualBar(); return; }
+      if (!parseStrictPatch(mFull).ok) { clearManualBar(); return; }
       clearTimeout(endTimer);
       var runManualPatch = function () {
         if (busy || window.__hubLoopActive) return;
@@ -1884,7 +1891,12 @@ var state = 'IDLE';
           if (sText) streamSession.parser.feedSnapshot(sText);
         }
       }
-      if (state === 'PRIMING' || state === 'WEB_THINKING' || state === 'RETRYING') setState(state);
+      if (state === 'WEB_THINKING' || state === 'RETRYING') {
+        var nextPct = Math.min(60, Math.max(progressPct || 22, 22) + 2);
+        setState(state, undefined, nextPct);
+      } else if (state === 'PRIMING') {
+        setState(state);
+      }
       return;
     }
 

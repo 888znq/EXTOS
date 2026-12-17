@@ -403,6 +403,41 @@
   var barResetTimer = 0;
   var barLastErrSig = '';
   var barLastErrFull = '';
+  var manualStreamPct = 0;
+  var manualStreamClearTimer = 0;
+
+  window.addEventListener('extos-cmd-manual-stream', function (ev) {
+    if (!ui.dock || !ui.barFill) return;
+    var activeStates = { PRIMING: 1, WEB_THINKING: 1, RETRYING: 1, PATCHING: 1, BUILDING: 1 };
+    if (activeStates[barPrevState]) return;
+    var streaming = !!(ev && ev.detail && ev.detail.streaming);
+    clearTimeout(manualStreamClearTimer);
+    manualStreamClearTimer = 0;
+    if (streaming) {
+      clearTimeout(barResetTimer);
+      barResetTimer = 0;
+      manualStreamPct = Math.min(54, manualStreamPct ? (manualStreamPct + 3) : 16);
+      ui.dock.classList.remove('is-error', 'is-done');
+      ui.dock.classList.add('is-running');
+      ui.barFill.style.width = manualStreamPct + '%';
+      manualStreamClearTimer = setTimeout(function () {
+        manualStreamClearTimer = 0;
+        if (!activeStates[barPrevState] && manualStreamPct > 0) {
+          manualStreamPct = 0;
+          if (ui.dock && ui.barFill) {
+            ui.dock.classList.remove('is-running');
+            ui.barFill.style.width = '0%';
+          }
+        }
+      }, 20000);
+    } else if (manualStreamPct > 0) {
+      manualStreamPct = 0;
+      ui.dock.classList.remove('is-running');
+      if (!ui.dock.classList.contains('is-done') && !ui.dock.classList.contains('is-error')) {
+        ui.barFill.style.width = '0%';
+      }
+    }
+  });
 
   function copyPlainText(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -443,7 +478,10 @@
 
     if (st === 'HALTED_NEEDS_USER') {
       clearTimeout(barResetTimer);
+      clearTimeout(manualStreamClearTimer);
       barResetTimer = 0;
+      manualStreamClearTimer = 0;
+      manualStreamPct = 0;
       pct = 100;
       ui.dock.classList.remove('is-running', 'is-done');
       ui.dock.classList.add('is-error');
@@ -457,19 +495,25 @@
       }
     } else if (isBusy) {
       clearTimeout(barResetTimer);
+      clearTimeout(manualStreamClearTimer);
       barResetTimer = 0;
+      manualStreamClearTimer = 0;
+      manualStreamPct = 0;
       barLastErrSig = '';
       if (ui.errBanner) ui.errBanner.classList.remove('open');
-      if (st === 'PRIMING' || stage === 'PULL') pct = Math.max(18, Math.min(28, s.progressPct || 22));
-      else if (st === 'WEB_THINKING' || stage === 'AI') pct = Math.max(40, Math.min(52, s.progressPct || 45));
-      else if (st === 'RETRYING') pct = Math.max(50, Math.min(60, s.progressPct || 55));
-      else if (st === 'PATCHING') pct = stage === 'COMMIT' ? 80 : 68;
+      if (st === 'PRIMING') pct = Math.max(12, Math.min(28, s.progressPct || 18));
+      else if (st === 'WEB_THINKING') pct = Math.max(12, Math.min(62, s.progressPct || 18));
+      else if (st === 'RETRYING') pct = Math.max(52, Math.min(64, s.progressPct || 56));
+      else if (st === 'PATCHING') pct = stage === 'COMMIT' ? 82 : 68;
       else if (st === 'BUILDING' || stage === 'BUILD') pct = 92;
-      else pct = Math.max(15, Math.min(95, s.progressPct || 30));
+      else pct = Math.max(12, Math.min(95, s.progressPct || 24));
       ui.dock.classList.remove('is-error', 'is-done');
       ui.dock.classList.add('is-running');
       ui.barFill.style.width = pct + '%';
-    } else if (st === 'VERIFIED' || (st === 'IDLE' && wasBusy)) {
+    } else if (st === 'VERIFIED' || (st === 'IDLE' && wasBusy && (s.progressPct || 0) >= 100)) {
+      clearTimeout(manualStreamClearTimer);
+      manualStreamClearTimer = 0;
+      manualStreamPct = 0;
       if (ui.errBanner) ui.errBanner.classList.remove('open');
       ui.dock.classList.remove('is-error', 'is-running');
       ui.dock.classList.add('is-done');
@@ -482,9 +526,9 @@
           ui.dock.classList.remove('is-done');
           ui.barFill.style.width = '0%';
         }
-      }, 1200);
+      }, 1500);
     } else {
-      if (!ui.dock.classList.contains('is-done')) {
+      if (!ui.dock.classList.contains('is-done') && !(manualStreamPct > 0)) {
         ui.dock.classList.remove('is-error', 'is-running');
         ui.barFill.style.width = '0%';
       }
@@ -884,9 +928,11 @@
 
     var navyStyle = document.createElement('style');
     navyStyle.textContent =
-      '#cmd-dock{background:#001f4d !important;border-top:1px solid #1e4a8a !important;}' +
-      '#cmd-dock #cmd-prompt-input,#cmd-dock #cmd-repo-select,#cmd-dock #cmd-repo-select option,' +
-      '#cmd-dock button{background-color:#0a2a63 !important;border-color:#2a5599 !important;color:#e6efff !important;}' +
+      '#cmd-dock{background:#0a2a63 !important;border-top:1px solid #1e4a8a !important;}' +
+      '#cmd-dock #cmd-prompt-input,#cmd-dock #cmd-repo-select,' +
+      '#cmd-dock button{background-color:transparent !important;border-color:#2a5599 !important;color:#e6efff !important;}' +
+      '#cmd-dock button:hover{background-color:rgba(255,255,255,0.14) !important;}' +
+      '#cmd-dock #cmd-repo-select option{background-color:#0a2a63 !important;color:#e6efff !important;}' +
       '#cmd-dock #cmd-prompt-input::placeholder{color:#8fa9d6 !important;}';
     document.head.appendChild(navyStyle);
 
