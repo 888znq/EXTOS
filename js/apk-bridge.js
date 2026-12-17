@@ -501,13 +501,14 @@
       var w = window.devAiWin();
       if (w) return w;
     }
-    var aiRe = /^https:\/\/(?:gemini\.google\.com|chatgpt\.com|claude\.ai|aistudio\.google\.com)\b/i;
+    var aiRe = /^https:\/\/(?:www\.)?(?:gemini\.google\.com|aistudio\.google\.com|chatgpt\.com|chat\.openai\.com|claude\.ai|chat\.deepseek\.com|chat\.qwen\.ai|chat\.qwenlm\.ai|kimi\.com|kimi\.ai|kimi\.moonshot\.cn|grok\.com|chat\.mistral\.ai|perplexity\.ai|openrouter\.ai|chat\.z\.ai|z\.ai|poe\.com)\b/i;
     var panesEls = document.querySelectorAll('#panesWrapper .pane');
     for (var i = 0; i < panesEls.length; i++) {
       if (panesEls[i].hidden) continue;
       var fr = panesEls[i].querySelector('iframe');
       var src = fr ? (fr.getAttribute('src') || fr.src || '') : '';
-      if (aiRe.test(src) && fr.contentWindow) return fr.contentWindow;
+      var isAi = (typeof window.__isAiUrl === 'function' && window.__isAiUrl(src)) || aiRe.test(src);
+      if (isAi && fr.contentWindow) return fr.contentWindow;
     }
     return null;
   }

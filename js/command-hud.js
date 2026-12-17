@@ -4,11 +4,21 @@
 
   var GEMINI_URL = 'https://gemini.google.com/app';
   var AI_PROVIDERS = [
-    { id: 'gemini',  label: 'GEMINI',  url: GEMINI_URL,              match: /^https:\/\/gemini\.google\.com/i },
-    { id: 'claude',  label: 'CLAUDE',  url: 'https://claude.ai/new', match: /^https:\/\/claude\.ai/i },
-    { id: 'chatgpt', label: 'CHATGPT', url: 'https://chatgpt.com/',  match: /^https:\/\/(?:chatgpt\.com|chat\.openai\.com)/i }
+    { id: 'gemini',     label: 'GEMINI',     url: GEMINI_URL,                                     match: /^https:\/\/gemini\.google\.com/i,                                             color: '#4285F4' },
+    { id: 'claude',     label: 'CLAUDE',     url: 'https://claude.ai/new',                        match: /^https:\/\/claude\.ai/i,                                                      color: '#D97757' },
+    { id: 'chatgpt',    label: 'CHATGPT',    url: 'https://chatgpt.com/',                         match: /^https:\/\/(?:chatgpt\.com|chat\.openai\.com)/i,                              color: '#10A37F' },
+    { id: 'deepseek',   label: 'DEEPSEEK',   url: 'https://chat.deepseek.com/',                   match: /^https:\/\/chat\.deepseek\.com/i,                                             color: '#4D6BFE' },
+    { id: 'qwen',       label: 'QWEN',       url: 'https://chat.qwen.ai/',                        match: /^https:\/\/(?:chat\.qwen\.ai|chat\.qwenlm\.ai|tongyi\.aliyun\.com)/i,         color: '#7C5CFF' },
+    { id: 'kimi',       label: 'KIMI',       url: 'https://www.kimi.com/',                        match: /^https:\/\/(?:www\.)?(?:kimi\.com|kimi\.ai|kimi\.moonshot\.cn)/i,             color: '#38BDF8' },
+    { id: 'grok',       label: 'GROK',       url: 'https://grok.com/',                            match: /^https:\/\/grok\.com/i,                                                       color: '#E5E7EB' },
+    { id: 'aistudio',   label: 'AI STUDIO',  url: 'https://aistudio.google.com/prompts/new_chat', match: /^https:\/\/aistudio\.google\.com/i,                                           color: '#34A853' },
+    { id: 'mistral',    label: 'MISTRAL',    url: 'https://chat.mistral.ai/chat',                 match: /^https:\/\/chat\.mistral\.ai/i,                                               color: '#F97316' },
+    { id: 'zai',        label: 'Z.AI',       url: 'https://chat.z.ai/',                           match: /^https:\/\/(?:chat\.)?z\.ai/i,                                                color: '#22D3EE' },
+    { id: 'perplexity', label: 'PERPLEXITY', url: 'https://www.perplexity.ai/',                   match: /^https:\/\/(?:www\.)?perplexity\.ai/i,                                        color: '#20B2AA' },
+    { id: 'openrouter', label: 'OPENROUTER', url: 'https://openrouter.ai/chat',                   match: /^https:\/\/openrouter\.ai/i,                                                  color: '#A855F7' }
   ];
   var LS_AI_PROVIDER = 'extos:ai-provider-v1';
+  var aiMenuOpen = false;
   var DEFAULT_PREVIEW_URL = 'https://drvbot-bridge-888znq.onrender.com/';
   var LS_LEGACY_UI = 'split-view:cmd-legacy-ui';
   var LS_SYNCED_REPOS = 'extos:synced-repos-v1';
@@ -226,6 +236,10 @@
     return null;
   }
 
+  function isAnyAiUrl(url) {
+    return !!(findAiProviderByUrl(url) || (typeof window.__isAiUrl === 'function' && window.__isAiUrl(url)));
+  }
+
   function getActiveAiProvider() {
     var saved = '';
     try { saved = localStorage.getItem(LS_AI_PROVIDER) || ''; } catch (e) {}
@@ -241,22 +255,59 @@
     var frames = document.querySelectorAll('iframe.pane-view, #viewBottom, #viewTop');
     for (var i = 0; i < frames.length; i++) {
       var src = frames[i].getAttribute('src') || frames[i].src || '';
-      if (findAiProviderByUrl(src) || (typeof window.__isAiUrl === 'function' && window.__isAiUrl(src))) {
-        return frames[i];
-      }
+      if (isAnyAiUrl(src)) return frames[i];
     }
     return document.getElementById('viewBottom') || document.getElementById('viewTop');
+  }
+
+  function setAiMenu(open) {
+    aiMenuOpen = !!open;
+    if (!ui.aiMenu) return;
+    if (aiMenuOpen && ui.aiToggleBtn) {
+      var r = ui.aiToggleBtn.getBoundingClientRect();
+      var rightPx = Math.max(6, Math.round(window.innerWidth - r.right));
+      ui.aiMenu.style.right = rightPx + 'px';
+      ui.aiMenu.style.left = 'auto';
+    }
+    ui.aiMenu.classList.toggle('open', aiMenuOpen);
   }
 
   function syncAiToggleUi(provider) {
     if (!ui.aiToggleBtn) return;
     var p = provider || getActiveAiProvider();
-    var idx = AI_PROVIDERS.indexOf(p);
-    var next = AI_PROVIDERS[(idx + 1) % AI_PROVIDERS.length];
     ui.aiToggleBtn.setAttribute('data-ai', p.id);
+    if (ui.aiToggleDot) {
+      ui.aiToggleDot.style.background = p.color;
+      ui.aiToggleDot.style.boxShadow = '0 0 5px ' + p.color;
+    }
     if (ui.aiToggleLabel) ui.aiToggleLabel.textContent = p.label;
-    ui.aiToggleBtn.title = 'AI: ' + p.label + ' — Click to switch to ' + next.label;
-    ui.aiToggleBtn.setAttribute('aria-label', 'Switch AI provider (current: ' + p.label + ', next: ' + next.label + ')');
+    ui.aiToggleBtn.title = 'AI: ' + p.label + ' — Click to pick AI (Right-click to cycle)';
+    ui.aiToggleBtn.setAttribute('aria-label', 'Switch AI provider (current: ' + p.label + ')');
+    if (ui.aiMenu) {
+      var opts = ui.aiMenu.querySelectorAll('.cmd-ai-opt');
+      for (var i = 0; i < opts.length; i++) {
+        opts[i].classList.toggle('is-active', opts[i].getAttribute('data-ai') === p.id);
+      }
+    }
+  }
+
+  function selectAiProvider(provider) {
+    var next = typeof provider === 'string' ? findAiProviderById(provider) : (provider || AI_PROVIDERS[0]);
+    setAiMenu(false);
+    try { localStorage.setItem(LS_AI_PROVIDER, next.id); } catch (e) {}
+    syncAiToggleUi(next);
+    var frame = getAiTargetFrame();
+    if (frame) {
+      try {
+        if (window.__aiReadyPanes && frame.id) {
+          var paneEl = frame.closest && frame.closest('.pane');
+          var pk = paneEl && paneEl.getAttribute('data-pane');
+          if (pk) delete window.__aiReadyPanes[pk];
+        }
+      } catch (e0) {}
+      loadUrlIntoFrame(frame, next.url);
+      if (window.PatchOrchestrator) window.PatchOrchestrator.addLog('INFO', 'AI pane -> ' + next.label + ' (' + next.url + ')');
+    }
   }
 
   function cycleAiProvider() {
@@ -265,12 +316,7 @@
     var cur = findAiProviderByUrl(curSrc) || getActiveAiProvider();
     var idx = AI_PROVIDERS.indexOf(cur);
     var next = AI_PROVIDERS[(idx + 1) % AI_PROVIDERS.length];
-    try { localStorage.setItem(LS_AI_PROVIDER, next.id); } catch (e) {}
-    syncAiToggleUi(next);
-    if (frame) {
-      loadUrlIntoFrame(frame, next.url);
-      if (window.PatchOrchestrator) window.PatchOrchestrator.addLog('INFO', 'AI pane -> ' + next.label + ' (' + next.url + ')');
-    }
+    selectAiProvider(next);
   }
 
   function setDrawer(open) {
@@ -790,7 +836,7 @@
       var posted = false;
       for (var fi = 0; fi < frames.length; fi++) {
         var fsrc = frames[fi].getAttribute('src') || frames[fi].src || '';
-        if (/gemini\.google\.com|aistudio\.google\.com|claude\.ai|chatgpt\.com/i.test(fsrc)) {
+        if (isAnyAiUrl(fsrc)) {
           try { frames[fi].contentWindow.postMessage({ draftToAI: txt }, '*'); posted = true; } catch (e) {}
         }
       }
@@ -889,8 +935,31 @@
     ui.aiToggleBtn.type = 'button';
     ui.aiToggleDot = el('span', '', 'cmd-ai-dot');
     ui.aiToggleLabel = el('span', '', 'cmd-ai-label', 'GEMINI');
+    ui.aiToggleCaret = el('span', '', 'cmd-ai-caret', '\u25B4');
     ui.aiToggleBtn.appendChild(ui.aiToggleDot);
     ui.aiToggleBtn.appendChild(ui.aiToggleLabel);
+    ui.aiToggleBtn.appendChild(ui.aiToggleCaret);
+
+    ui.aiMenu = el('div', 'cmd-ai-menu');
+    ui.aiMenu.setAttribute('role', 'menu');
+    AI_PROVIDERS.forEach(function (prov) {
+      var opt = el('button', '', 'cmd-ai-opt');
+      opt.type = 'button';
+      opt.setAttribute('role', 'menuitem');
+      opt.setAttribute('data-ai', prov.id);
+      var dot = el('span', '', 'cmd-ai-dot');
+      dot.style.background = prov.color;
+      dot.style.boxShadow = '0 0 5px ' + prov.color;
+      var lbl = el('span', '', '', prov.label);
+      opt.appendChild(dot);
+      opt.appendChild(lbl);
+      opt.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        selectAiProvider(prov);
+      });
+      ui.aiMenu.appendChild(opt);
+    });
+    document.body.appendChild(ui.aiMenu);
     syncAiToggleUi(getActiveAiProvider());
 
     ui.logsBtn = el('button', 'cmd-btn-logs', '', 'LOGS');
@@ -954,14 +1023,31 @@
       if (!repoNow || repoNow === REPO_SENTINEL) return;
       PO.selectRepo(repoNow, { prime: true, switchPane: false });
     });
-    ui.aiToggleBtn.addEventListener('click', cycleAiProvider);
+    ui.aiToggleBtn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      setAiMenu(!aiMenuOpen);
+    });
+    ui.aiToggleBtn.addEventListener('contextmenu', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      cycleAiProvider();
+    });
+    document.addEventListener('click', function (ev) {
+      if (!aiMenuOpen) return;
+      if (ui.aiMenu && !ui.aiMenu.contains(ev.target) && !ui.aiToggleBtn.contains(ev.target)) {
+        setAiMenu(false);
+      }
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && aiMenuOpen) setAiMenu(false);
+    });
     window.addEventListener('message', function (ev) {
       var d = ev && ev.data;
-      if (!d || typeof d !== 'object' || !d.aiPaneReady || typeof d.aiSite !== 'string') return;
-      var s = d.aiSite.toLowerCase();
-      var detected = s.indexOf('claude') >= 0 ? findAiProviderById('claude')
-        : (s.indexOf('chatgpt') >= 0 || s.indexOf('openai') >= 0) ? findAiProviderById('chatgpt')
-        : s.indexOf('gemini') >= 0 ? findAiProviderById('gemini') : null;
+      if (!d || typeof d !== 'object') return;
+      if (d.splitViewTap && aiMenuOpen) setAiMenu(false);
+      if (!d.aiPaneReady || typeof d.aiSite !== 'string') return;
+      var s = d.aiSite.toLowerCase().trim();
+      var detected = findAiProviderByUrl(/^https?:\/\//.test(s) ? s : ('https://' + s));
       if (detected) {
         try { localStorage.setItem(LS_AI_PROVIDER, detected.id); } catch (e) {}
         syncAiToggleUi(detected);
@@ -1101,7 +1187,7 @@
       var sent = false;
       for (var i = 0; i < frames.length; i++) {
         var src = frames[i].getAttribute('src') || frames[i].src || '';
-        if (/gemini\.google\.com|aistudio\.google\.com|claude\.ai|chatgpt\.com/i.test(src)) {
+        if (isAnyAiUrl(src)) {
           try {
             frames[i].contentWindow.postMessage({ attachImageToAI: dataUrl, filename: filename }, '*');
             sent = true;

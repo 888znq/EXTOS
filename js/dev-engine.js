@@ -813,7 +813,7 @@
   }
   function devAiWin() {
     const vis = typeof visibleKeys === 'function' ? visibleKeys() : PANE_KEYS;
-    const aiRe = /^https:\/\/(?:gemini\.google\.com|chatgpt\.com|claude\.ai)\b/i;
+    const aiRe = /^https:\/\/(?:www\.)?(?:gemini\.google\.com|aistudio\.google\.com|chatgpt\.com|chat\.openai\.com|claude\.ai|chat\.deepseek\.com|chat\.qwen\.ai|chat\.qwenlm\.ai|kimi\.com|kimi\.ai|kimi\.moonshot\.cn|grok\.com|chat\.mistral\.ai|perplexity\.ai|openrouter\.ai|chat\.z\.ai|z\.ai|poe\.com)\b/i;
     if (window.__aiPaneKey && panes[window.__aiPaneKey] && vis.indexOf(window.__aiPaneKey) >= 0) {
       const p0 = panes[window.__aiPaneKey];
       if (p0.view && p0.view.contentWindow) return p0.view.contentWindow;
@@ -823,7 +823,8 @@
       const k = order[i];
       const p = panes[k];
       const src = p && p.view ? (p.view.getAttribute('src') || p.view.src || '') : '';
-      if (aiRe.test(src) && p.view.contentWindow) {
+      const isAi = (typeof window.__isAiUrl === 'function' && window.__isAiUrl(src)) || aiRe.test(src);
+      if (isAi && p.view.contentWindow) {
         window.__aiPaneKey = k;
         return p.view.contentWindow;
       }

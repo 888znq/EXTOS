@@ -1499,11 +1499,31 @@
           var tabCond = tab && tab.id != null
             ? { tabIds: [tab.id], resourceTypes: ['sub_frame'] }
             : { initiatorDomains: [chrome.runtime.id], resourceTypes: ['sub_frame'] };
+          var SESSION_RULE_ID_AI = 9004;
+          var AI_FRAME_DOMAINS = [
+            'chatgpt.com', 'openai.com', 'oaistatic.com', 'oaiusercontent.com',
+            'claude.ai', 'anthropic.com',
+            'gemini.google.com', 'aistudio.google.com',
+            'deepseek.com',
+            'qwen.ai', 'qwenlm.ai', 'tongyi.aliyun.com',
+            'kimi.com', 'kimi.ai', 'moonshot.cn',
+            'grok.com', 'x.ai',
+            'mistral.ai',
+            'perplexity.ai',
+            'z.ai',
+            'poe.com',
+            'openrouter.ai',
+            'copilot.microsoft.com',
+            'challenges.cloudflare.com'
+          ];
           var poApiCond = tab && tab.id != null
             ? { tabIds: [tab.id], requestDomains: PO_FRAME_DOMAINS, resourceTypes: ['sub_frame', 'xmlhttprequest', 'websocket', 'script', 'other'] }
             : { requestDomains: PO_FRAME_DOMAINS, resourceTypes: ['sub_frame', 'xmlhttprequest', 'websocket', 'script', 'other'] };
+          var aiApiCond = tab && tab.id != null
+            ? { tabIds: [tab.id], requestDomains: AI_FRAME_DOMAINS, resourceTypes: ['sub_frame', 'xmlhttprequest', 'websocket', 'script', 'other'] }
+            : { requestDomains: AI_FRAME_DOMAINS, resourceTypes: ['sub_frame', 'xmlhttprequest', 'websocket', 'script', 'other'] };
           await chrome.declarativeNetRequest.updateSessionRules({
-            removeRuleIds: [SESSION_RULE_ID, SESSION_RULE_ID_SW, SESSION_RULE_ID_PO],
+            removeRuleIds: [SESSION_RULE_ID, SESSION_RULE_ID_SW, SESSION_RULE_ID_PO, SESSION_RULE_ID_AI],
             addRules: [
               {
                 id: SESSION_RULE_ID,
@@ -1522,6 +1542,12 @@
                 priority: 3,
                 action: strip,
                 condition: poApiCond
+              },
+              {
+                id: SESSION_RULE_ID_AI,
+                priority: 3,
+                action: strip,
+                condition: aiApiCond
               }
             ]
           });

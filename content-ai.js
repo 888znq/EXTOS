@@ -55,15 +55,15 @@
         reply: ['.font-claude-response', '.font-claude-message', '[data-testid="chat-message-text"]', '[data-is-streaming]']
       },
       'chatgpt.com': {
-        input: ['#prompt-textarea', 'div.ProseMirror[contenteditable="true"]'],
-        send: ['button[data-testid="send-button"]', 'button[aria-label="Send prompt"]'],
-        stop: ['button[data-testid="stop-button"]', 'button[aria-label="Stop streaming"]'],
+        input: ['#prompt-textarea', 'div.ProseMirror[contenteditable="true"]', 'textarea[name="prompt-textarea"]'],
+        send: ['button#composer-submit-button:not([data-testid="stop-button"])', 'button[data-testid="send-button"]', 'button[aria-label="Send prompt"]', 'button[aria-label*="Send" i]:not([aria-label*="Stop" i])'],
+        stop: ['button[data-testid="stop-button"]', 'button#composer-submit-button[aria-label*="Stop" i]', 'button[aria-label="Stop streaming"]'],
         reply: ['[data-message-author-role="assistant"]', 'article[data-turn="assistant"]']
       },
       'chat.openai.com': {
-        input: ['#prompt-textarea', 'div.ProseMirror[contenteditable="true"]'],
-        send: ['button[data-testid="send-button"]', 'button[aria-label="Send prompt"]'],
-        stop: ['button[data-testid="stop-button"]', 'button[aria-label="Stop streaming"]'],
+        input: ['#prompt-textarea', 'div.ProseMirror[contenteditable="true"]', 'textarea[name="prompt-textarea"]'],
+        send: ['button#composer-submit-button:not([data-testid="stop-button"])', 'button[data-testid="send-button"]', 'button[aria-label="Send prompt"]', 'button[aria-label*="Send" i]:not([aria-label*="Stop" i])'],
+        stop: ['button[data-testid="stop-button"]', 'button#composer-submit-button[aria-label*="Stop" i]', 'button[aria-label="Stop streaming"]'],
         reply: ['[data-message-author-role="assistant"]', 'article[data-turn="assistant"]']
       },
       'chat.mistral.ai': {
@@ -91,16 +91,16 @@
         reply: ['.segment-assistant', '[class*="segment-assistant"]', '[class*="assistant-message"]', '.markdown-container', '.markdown']
       },
       'chat.qwen.ai': {
-        input: ['#chat-input', 'textarea[id*="chat" i]', 'div[contenteditable="true"][role="textbox"]'],
-        send: ['#send-message-button', 'button[id*="send" i]', 'button[type="submit"]'],
+        input: ['#chat-input', 'textarea[id*="chat" i]', 'textarea[placeholder*="Ask" i]', 'div[contenteditable="true"][role="textbox"]', 'textarea'],
+        send: ['#send-message-button', 'button[id*="send" i]', 'button[class*="send" i]', 'button[type="submit"]'],
         stop: ['button[id*="stop" i]', '[class*="stop-btn" i]', '[aria-label*="停止"]'],
-        reply: ['.response-message-content', '[data-role="assistant"]', '.markdown-prose', '.markdown-body']
+        reply: ['.response-message-content', '.qwen-markdown', '[data-role="assistant"]', '.markdown-prose', '.markdown-body']
       },
       'chat.qwenlm.ai': {
-        input: ['#chat-input', 'textarea[id*="chat" i]', 'div[contenteditable="true"][role="textbox"]'],
-        send: ['#send-message-button', 'button[id*="send" i]', 'button[type="submit"]'],
+        input: ['#chat-input', 'textarea[id*="chat" i]', 'textarea[placeholder*="Ask" i]', 'div[contenteditable="true"][role="textbox"]', 'textarea'],
+        send: ['#send-message-button', 'button[id*="send" i]', 'button[class*="send" i]', 'button[type="submit"]'],
         stop: ['button[id*="stop" i]', '[class*="stop-btn" i]', '[aria-label*="停止"]'],
-        reply: ['.response-message-content', '[data-role="assistant"]', '.markdown-prose', '.markdown-body']
+        reply: ['.response-message-content', '.qwen-markdown', '[data-role="assistant"]', '.markdown-prose', '.markdown-body']
       },
       'tongyi.aliyun.com': {
         input: ['textarea[placeholder*="千问"]', 'textarea', 'div[contenteditable="true"]'],
@@ -109,8 +109,8 @@
         reply: ['[class*="answerItem" i]', '.markdown-body', '[class*="markdown" i]']
       },
       'chat.deepseek.com': {
-        input: ['#chat-input', 'textarea'],
-        send: ['[role="button"][aria-disabled="false"]', 'button[aria-label*="Send" i]'],
+        input: ['#chat-input', 'textarea.ds-scroll-area', 'textarea'],
+        send: ['button[aria-label*="Send" i]', 'div.ds-icon-button[role="button"][aria-disabled="false"]', '[role="button"][aria-disabled="false"]'],
         stop: ['button[aria-label*="Stop" i]', '[class*="stop" i]'],
         reply: ['.ds-markdown', '[class*="ds-markdown"]']
       },
@@ -904,7 +904,11 @@
           p.textContent = text;
           input.replaceChildren(p);
           input.classList.remove('ql-blank');
-          input.dispatchEvent(new Event('input', { bubbles: true }));
+          try {
+            input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: text }));
+          } catch (e4) {
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+          }
         } catch (e3) { /* ignore */ }
         setTimeout(function () {
           done(hasText(input, text) || canSendNow(input));

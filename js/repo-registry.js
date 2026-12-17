@@ -442,8 +442,12 @@
     return null;
   }
 
+  function isAiUrlStr(u) {
+    if (typeof window.__isAiUrl === 'function' && window.__isAiUrl(u)) return true;
+    return /^https:\/\/(?:www\.)?(?:gemini\.google\.com|chatgpt\.com|chat\.openai\.com|claude\.ai|aistudio\.google\.com|chat\.deepseek\.com|chat\.qwen\.ai|chat\.qwenlm\.ai|kimi\.com|kimi\.ai|kimi\.moonshot\.cn|grok\.com|chat\.mistral\.ai|perplexity\.ai|openrouter\.ai|chat\.z\.ai|z\.ai|poe\.com)\b/i.test(String(u || ''));
+  }
+
   function detectRepoFromPanes() {
-    var aiRe = /^https:\/\/(?:gemini\.google\.com|chatgpt\.com|claude\.ai|aistudio\.google\.com|chat\.deepseek\.com|grok\.com)\b/i;
     var srcs = [];
     try {
       var fk = getFocusPaneKey();
@@ -451,12 +455,12 @@
       var vis = getVisiblePaneKeys();
       if (fk && ps[fk] && ps[fk].view) {
         var fs = ps[fk].view.getAttribute('src') || ps[fk].view.src || '';
-        if (fs && !aiRe.test(fs)) srcs.push(fs);
+        if (fs && !isAiUrlStr(fs)) srcs.push(fs);
       }
       vis.forEach(function (k) {
         if (k === fk || !ps[k] || !ps[k].view) return;
         var s = ps[k].view.getAttribute('src') || ps[k].view.src || '';
-        if (s && !aiRe.test(s)) srcs.push(s);
+        if (s && !isAiUrlStr(s)) srcs.push(s);
       });
     } catch (e) {}
 
@@ -486,7 +490,6 @@
 
   function openRepoInPane(rec) {
     if (!rec || !rec.url || rec.kind === 'extos' || rec.kind === 'apk') return false;
-    var aiRe = /^https:\/\/(?:gemini\.google\.com|chatgpt\.com|claude\.ai|aistudio\.google\.com|chat\.deepseek\.com|grok\.com)\b/i;
     var ps = getPanesMap();
     var vis = getVisiblePaneKeys();
     var fk = getFocusPaneKey();
@@ -495,7 +498,7 @@
       if (window.__aiPaneKey && k === window.__aiPaneKey) return true;
       var p = ps[k];
       var src = (p && p.view) ? (p.view.getAttribute('src') || p.view.src || '') : '';
-      return aiRe.test(src);
+      return isAiUrlStr(src);
     }
 
     for (var i = 0; i < vis.length; i++) {
@@ -560,7 +563,6 @@
   }
 
   function collapseToAiPaneOnly() {
-    var aiRe = /^https:\/\/(?:gemini\.google\.com|chatgpt\.com|claude\.ai|aistudio\.google\.com|chat\.deepseek\.com|grok\.com)\b/i;
     var ps = getPanesMap();
     var vis = getVisiblePaneKeys();
     var allKeys = Object.keys(ps);
@@ -569,7 +571,7 @@
       if (window.__aiReadyPanes && window.__aiReadyPanes[k]) return true;
       var p = ps[k];
       var src = (p && p.view) ? (p.view.getAttribute('src') || p.view.src || '') : '';
-      return aiRe.test(src) || (typeof window.__isAiUrl === 'function' && window.__isAiUrl(src));
+      return isAiUrlStr(src);
     }
     var aiKey = '';
     for (var i = 0; i < vis.length; i++) { if (isAi(vis[i])) { aiKey = vis[i]; break; } }
@@ -1714,13 +1716,12 @@
       var w0 = window.devAiWin();
       if (w0) return w0;
     }
-    var aiRe = /^https:\/\/(?:gemini\.google\.com|chatgpt\.com|claude\.ai|aistudio\.google\.com)\b/i;
     var ps = document.querySelectorAll('#panesWrapper .pane');
     for (var i = 0; i < ps.length; i++) {
       if (ps[i].hidden) continue;
       var fr = ps[i].querySelector('iframe');
       var src = fr ? (fr.getAttribute('src') || fr.src || '') : '';
-      if (aiRe.test(src) && fr.contentWindow) return fr.contentWindow;
+      if (isAiUrlStr(src) && fr.contentWindow) return fr.contentWindow;
     }
     return null;
   }

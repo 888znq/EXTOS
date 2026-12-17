@@ -18,9 +18,24 @@ chrome.action.onClicked.addListener(async function () {
       });
 
       const PO_COOKIE_DOMAINS = ['po.trade', 'pocketoption.com', 'po.market'];
+      const AI_COOKIE_DOMAINS = [
+        'chatgpt.com', 'openai.com',
+        'claude.ai',
+        'deepseek.com',
+        'qwen.ai', 'qwenlm.ai',
+        'kimi.com', 'kimi.ai', 'moonshot.cn',
+        'grok.com', 'x.ai',
+        'mistral.ai',
+        'perplexity.ai',
+        'z.ai',
+        'poe.com',
+        'openrouter.ai',
+        'copilot.microsoft.com'
+      ];
+      const FRAME_COOKIE_DOMAINS = PO_COOKIE_DOMAINS.concat(AI_COOKIE_DOMAINS);
       function isPoCookieDomain(domain) {
         const d = String(domain || '').replace(/^\./, '').toLowerCase();
-        return PO_COOKIE_DOMAINS.some(function (base) {
+        return FRAME_COOKIE_DOMAINS.some(function (base) {
           return d === base || d.endsWith('.' + base);
         });
       }
@@ -37,16 +52,18 @@ chrome.action.onClicked.addListener(async function () {
         if (c.sameSite === 'no_restriction' && c.secure) return false;
         const host = String(c.domain || '').replace(/^\./, '');
         if (!host || !c.name) return false;
+        const isHostPrefix = c.name.indexOf('__Host-') === 0;
+        const path = isHostPrefix ? '/' : (c.path || '/');
         const det = {
-          url: 'https://' + host + (c.path || '/'),
+          url: 'https://' + host + path,
           name: c.name,
           value: c.value || '',
-          path: c.path || '/',
+          path: path,
           secure: true,
           httpOnly: !!c.httpOnly,
           sameSite: 'no_restriction'
         };
-        if (!c.hostOnly) det.domain = c.domain;
+        if (!c.hostOnly && !isHostPrefix) det.domain = c.domain;
         if (!c.session && typeof c.expirationDate === 'number') det.expirationDate = c.expirationDate;
         if (c.storeId) det.storeId = c.storeId;
         try {
@@ -59,13 +76,13 @@ chrome.action.onClicked.addListener(async function () {
       async function fixAllPoCookies() {
         if (!chrome.cookies || !chrome.cookies.getAll) return 0;
         let updated = 0;
-        for (let i = 0; i < PO_COOKIE_DOMAINS.length; i++) {
+        await Promise.all(FRAME_COOKIE_DOMAINS.map(async function (dom) {
           let list = [];
-          try { list = await chrome.cookies.getAll({ domain: PO_COOKIE_DOMAINS[i] }); } catch (e) {}
+          try { list = await chrome.cookies.getAll({ domain: dom }); } catch (e) {}
           for (let j = 0; j < list.length; j++) {
             if (await fixPoCookie(list[j])) updated++;
           }
-        }
+        }));
         return updated;
       }
       async function getPoSessionCookie(senderUrl) {

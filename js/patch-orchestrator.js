@@ -1040,11 +1040,12 @@ var state = 'IDLE';
         }
       }
     } catch (e0) {}
-    var aiRe = /^https:\/\/(?:gemini\.google\.com|aistudio\.google\.com|claude\.ai|chatgpt\.com|chat\.deepseek\.com|grok\.com)\b/i;
+    var aiRe = /^https:\/\/(?:www\.)?(?:gemini\.google\.com|aistudio\.google\.com|claude\.ai|chatgpt\.com|chat\.openai\.com|chat\.deepseek\.com|chat\.qwen\.ai|chat\.qwenlm\.ai|tongyi\.aliyun\.com|kimi\.com|kimi\.ai|kimi\.moonshot\.cn|grok\.com|chat\.mistral\.ai|perplexity\.ai|poe\.com|copilot\.microsoft\.com|meta\.ai|openrouter\.ai|duck\.ai|chat\.z\.ai|z\.ai)\b/i;
     var frames = document.querySelectorAll('#panesWrapper .pane:not([hidden]) iframe');
     for (var i = 0; i < frames.length; i++) {
       var src = frames[i].getAttribute('src') || frames[i].src || '';
-      if (aiRe.test(src) && isWinAlive(frames[i].contentWindow)) return frames[i].contentWindow;
+      var isAi = (typeof window.__isAiUrl === 'function' && window.__isAiUrl(src)) || aiRe.test(src);
+      if (isAi && isWinAlive(frames[i].contentWindow)) return frames[i].contentWindow;
     }
     var rightFrame = document.getElementById('viewBottom');
     if (rightFrame && isWinAlive(rightFrame.contentWindow) && (rightFrame.getAttribute('src') || '').indexOf('about:blank') !== 0) {
