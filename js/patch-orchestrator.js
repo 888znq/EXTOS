@@ -1068,7 +1068,39 @@
       }
     }
 
-    if (!window.__hubLoopActive) return;
+    var isManualPassive = !window.__hubLoopActive;
+    if (isManualPassive) {
+      if (d.aiStreaming === true) {
+        clearTimeout(endTimer);
+        return;
+      }
+      if (busy || typeof d.aiReply !== 'string' || d.aiFinal !== true) return;
+      if (state === 'BUILDING' || state === 'PATCHING' || state === 'PRIMING') return;
+      var mCodes = Array.isArray(d.aiCode) ? d.aiCode.filter(function (c) {
+        return c && (c.indexOf(TOK_SPLIT) >= 0 || /^[ \t]*={2,}\s*FILE:/im.test(c) || c.indexOf(TOK_DELETE) >= 0);
+      }) : [];
+      var mFull = mCodes.length ? mCodes.join('\n' + TOK_BLOCK + '\n') : d.aiReply;
+      if (!mFull || mFull.indexOf('DIRECT MODULAR FILE MODE') >= 0 || mFull.indexOf('REVERSE PATCH ERROR') >= 0) return;
+      var mSig = mFull.length + ':' + mFull.slice(0, 80) + ':' + mFull.slice(-80);
+      if (mSig === lastProcessedSig) return;
+      if (!parseStrictPatch(mFull).ok) return;
+      clearTimeout(endTimer);
+      var runManualPatch = function () {
+        if (busy || window.__hubLoopActive) return;
+        if (mSig === lastProcessedSig) return;
+        retryCount = 0;
+        lastErrSig = '';
+        showReask = false;
+        runId++;
+        streamSession = null;
+        addLog('INFO', 'Manual chat patch detected -> ' + activeRepo);
+        setState('PATCHING', 'Manual patch -> ' + activeRepo, 55);
+        processWebResponse(mFull);
+      };
+      if (d.aiEnd === true) runManualPatch();
+      else endTimer = setTimeout(runManualPatch, 1500);
+      return;
+    }
 
     if (typeof d.aiError === 'string' && d.aiError) {
       halt('AI: ' + d.aiError);

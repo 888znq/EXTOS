@@ -287,9 +287,9 @@
         var p = rpc("tabs.query", { queryInfo: queryInfo || {} });
         return withCallback(p, cb);
       },
-      captureVisibleTab: function (winIdOrOpts, optsOrCb, maybeCb) {
-        var opts = typeof winIdOrOpts === "object" ? winIdOrOpts : (typeof optsOrCb === "object" ? optsOrCb : { format: "jpeg", quality: 60 });
-        var cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
+    captureVisibleTab: function (winIdOrOpts, optsOrCb, maybeCb) {
+      var opts = (winIdOrOpts && typeof winIdOrOpts === "object") ? winIdOrOpts : ((optsOrCb && typeof optsOrCb === "object") ? optsOrCb : { format: "png" });
+      var cb = typeof winIdOrOpts === "function" ? winIdOrOpts : (typeof optsOrCb === "function" ? optsOrCb : maybeCb);
         var p = rpc("tabs.captureVisibleTab", { options: opts });
         return withCallback(p, cb);
       }

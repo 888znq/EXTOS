@@ -787,10 +787,10 @@
           turnSawStop = false;
           report(true, verify);
         }, fastDone ? FAST_SETTLE_MS : 600);
-      } else {
-        turnSawStop = false;
-        report(hubWatchOn, snap);
-      }
+    } else {
+      turnSawStop = false;
+      report(hubWatchOn || snap.hasPatch, snap);
+    }
     }
 
     var mutTimer = 0;
@@ -969,6 +969,26 @@ function emitPromptFocus(ev) {
 document.addEventListener('focusin', emitPromptFocus, true);
 document.addEventListener('pointerdown', emitPromptFocus, true);
 
+function attachImageIntoEditor(dataUrl, filename) {
+  var inp = findInput();
+  if (!inp || !dataUrl) return;
+  try {
+    var parts = dataUrl.split(',');
+    var mimeMatch = parts[0].match(/:(.*?);/);
+    var mime = mimeMatch ? mimeMatch[1] : 'image/png';
+    var bin = atob(parts[1] || '');
+    var arr = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    var file = new File([arr], filename || 'screenshot.png', { type: mime });
+    var dt = new DataTransfer();
+    dt.items.add(file);
+    ignoreFocusUntil = Date.now() + 1000;
+    focusEditor(inp);
+    var pasteEv = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+    inp.dispatchEvent(pasteEv);
+  } catch (eImg) {}
+}
+
 function draftIntoEditor(text) {
   var inp = findInput();
   if (!inp) return;
@@ -1003,8 +1023,12 @@ window.addEventListener('message', function (e) {
     nutsOn = d.nutsMode;
     if (nutsOn && detectAiInterface()) announceReady();
   }
-  if (typeof d.draftToAI === 'string') {
+    if (typeof d.draftToAI === 'string') {
     draftIntoEditor(d.draftToAI);
+    return;
+  }
+  if (typeof d.attachImageToAI === 'string' && d.attachImageToAI.indexOf('data:image/') === 0) {
+    attachImageIntoEditor(d.attachImageToAI, d.filename || 'screenshot.png');
     return;
   }
   if (typeof d.sendToAI === 'string' && d.sendToAI) {
