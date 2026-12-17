@@ -1011,18 +1011,6 @@
     });
 
     /* ===== UI-LITE (temporary, reversible; inert without body.ui-lite) ===== */
-    /* DRVBOT = direct action: runs the existing First Initialization Prompt flow for the active repo */
-    ui.repoSel.tabIndex = -1;
-    ui.repoWrap.addEventListener('click', function (ev) {
-      if (!document.body.classList.contains('ui-lite')) return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      var PO = window.PatchOrchestrator;
-      if (!PO) return;
-      var repoNow = (typeof PO.getActiveRepo === 'function' && PO.getActiveRepo()) || ui.repoSel.value;
-      if (!repoNow || repoNow === REPO_SENTINEL) return;
-      PO.selectRepo(repoNow, { prime: true, switchPane: false });
-    });
     ui.aiToggleBtn.addEventListener('click', function (ev) {
       ev.stopPropagation();
       setAiMenu(!aiMenuOpen);

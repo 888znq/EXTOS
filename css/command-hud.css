@@ -855,19 +855,9 @@ body.ui-lite #cmd-dock #cmd-btn-tabs {
   display: none !important;
 }
 
-/* DRVBOT button: no dropdown arrow, dropdown cannot open; click handled on the wrapper */
-body.ui-lite #cmd-dock #cmd-repo-select {
-  -webkit-appearance: none !important;
-  -moz-appearance: none !important;
-  appearance: none !important;
-  background-image: none !important;
-  pointer-events: none !important;
-}
+/* Repo dropdown enabled on click */
 body.ui-lite #cmd-dock #cmd-repo-wrap {
   cursor: pointer;
-}
-body.ui-lite #cmd-dock #cmd-repo-wrap::after {
-  display: none !important;
 }
 
 /* AI Provider Switcher (Gemini, Claude, ChatGPT, DeepSeek, Qwen, Kimi, Grok, AI Studio, Mistral, Z.ai, Perplexity, OpenRouter) */
