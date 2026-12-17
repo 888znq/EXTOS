@@ -19,6 +19,15 @@
   var MAX_SLICE_LINES = 220;
   var MAX_PULL_CHARS  = 20000;
   var MAX_MAP_CHARS   = 12000;
+  /* HUB_ACTIONS: DEV_HUB sheet verbs (hub:trades?kind=REAL&limit=50, hub:daily, hub:state, hub:dashboard) */
+  var HUB_PULL_RE = /^hub:\s*([a-z]+)\s*(?:\?(.*))?$/i;
+  var HUB_ACTIONS = { trades: 1, daily: 1, state: 1, dashboard: 1 };
+  var HUB_MAX_CHARS = 12000;
+  var MAX_EXPLICIT_RANGE_LINES = 400;
+  var SAME_PULL_WINDOW_MS = 20000;
+  var TRADE_SNAPSHOT_REPOS = { drvbot: 1 };
+  var TRADE_SNAPSHOT_ROWS = 15;
+  var TRADE_SNAPSHOT_MAX_CHARS = 3500;
 
   function istNow() {
     try {
@@ -579,6 +588,12 @@
         ln = ln.slice(6).trim();
       }
 
+      if (/^hub:/i.test(ln)) {
+        var hubM = HUB_PULL_RE.exec(ln);
+        if (hubM) specs.push({ kind: 'hub', action: hubM[1].toLowerCase(), query: (hubM[2] || '').trim(), force: force });
+        continue;
+      }
+
       if (/^grep:/i.test(ln)) {
         var qRaw = ln.slice(5).trim();
         var prefix = '';
@@ -642,12 +657,13 @@
     var missingPaths = [];
     var deferred = [];
 
-    function appendSlice(fp, lines, start1, end1, force) {
+    function appendSlice(fp, lines, start1, end1, force, explicitRange) {
       var s1 = Math.max(1, Math.min(lines.length, start1));
       var e1 = Math.max(s1, Math.min(lines.length, end1));
       var truncated = false;
-      if (e1 - s1 + 1 > MAX_SLICE_LINES) {
-        e1 = s1 + MAX_SLICE_LINES - 1;
+      var capLines = explicitRange ? MAX_EXPLICIT_RANGE_LINES : MAX_SLICE_LINES;
+      if (e1 - s1 + 1 > capLines) {
+        e1 = s1 + capLines - 1;
         truncated = true;
       }
       var body = lines.slice(s1 - 1, e1).join('\n');
@@ -706,7 +722,7 @@
       var fileLines = String(ws[fp] || '').replace(/\r\n/g, '\n').split('\n');
 
       if (sp.kind === 'range') {
-        appendSlice(fp, fileLines, sp.start, sp.end, sp.force);
+        appendSlice(fp, fileLines, sp.start, sp.end, sp.force, true);
       } else if (sp.kind === 'symbol') {
         var syms = extractFileSymbols(fp, ws[fp]);
         var wantLo = sp.symbol.toLowerCase();
@@ -1062,7 +1078,7 @@ var state = 'IDLE';
     return inputMode;
   }
 
-  function buildFirstContextPrompt(repoName, paths, ws) {
+  function buildFirstContextPrompt(repoName, paths, ws, tradeBlock) {
     var hubUrl = getDevHubUrl();
     var encRepo = encodeURIComponent(repoName);
     var mapObj = ws ? buildRepoMap(ws, MAX_MAP_CHARS) : { text: paths.slice(0, 200).join('\n'), fileCount: paths.length };
@@ -1083,6 +1099,13 @@ var state = 'IDLE';
       TOK_END_PULL,
       '(You can combine multiple lines in one pull block; EXTOS intercepts it immediately and replies with ONLY those exact lines. Previously sent unchanged slices are already in chat history—reuse them without re-pulling.)'
     ];
+
+    if (TRADE_SNAPSHOT_REPOS[String(repoName).toLowerCase()]) {
+      lines.push(
+        '',
+        'TRADE DATA: for trade / PnL / balance / bot-state questions (never for code) pull from the DEV_HUB sheet: put hub:trades?kind=REAL&limit=50 (or hub:daily, hub:state, hub:dashboard) as a line inside the pull block. VIRTUAL rows are skipped signals: exclude them from win rate and PnL. cum_session_pnl and session_drawdown are push-time snapshots, not per-trade.'
+      );
+    }
 
     if (hubUrl) {
       lines.push(
@@ -1109,7 +1132,7 @@ var state = 'IDLE';
       'Immediately after the closing triple-backtick fence, output ONLY the single line ' + TOK_END_PATCH + ' so EXTOS auto-applies, commits, and verifies.',
       'If a task is ambiguous or cannot be patched, explain briefly and end with ' + TOK_NEED_USER + ' on its own line so EXTOS pauses without retrying.',
       '',
-      'Do NOT pull or edit anything on this init turn. Reply only: ' + repoName + ' ready.'
+      (tradeBlock ? tradeBlock + '\n\n' : '') + 'Do NOT pull or edit anything on this init turn. Reply only: ' + repoName + ' ready.'
     );
     return lines.join('\n');
   }
@@ -1189,8 +1212,11 @@ var state = 'IDLE';
     var seq = ++primeSeq, repo = activeRepo;
     primeSent = false;
     pullRepo(repo, true).then(function (p) {
+      return fetchTradeSnapshot(repo).then(function (tb) { return { p: p, tb: tb }; });
+    }).then(function (pk) {
+      var p = pk.p;
       if (seq !== primeSeq || state !== 'PRIMING') return;
-      var promptTxt = buildFirstContextPrompt(repo, p.paths, p.ws);
+      var promptTxt = buildFirstContextPrompt(repo, p.paths, p.ws, pk.tb);
       addLog('OK', 'MAP ' + repo + ': ' + p.paths.length + ' files (' + promptTxt.length + 'c)');
       primeSent = true;
       lastProcessedSig = '';
@@ -1270,6 +1296,9 @@ var state = 'IDLE';
         msg = window.UniversalRepo.buildPrompt(p.rec.id, cleanTxt, named.length ? named : undefined);
       } else {
         var hintLine = named.length ? ('Hinted file(s): ' + named.join(', ') + '\n') : '';
+        if (TRADE_SNAPSHOT_REPOS[String(repo).toLowerCase()] && /trade|pnl|profit|balance|win ?rate|drawdown|session/i.test(cleanTxt)) {
+          hintLine += 'For trade/PnL/balance data put hub:trades?kind=REAL&limit=N (or hub:daily, hub:state) in the pull block.\n';
+        }
         msg = [
           '[TASK ' + repo + '] ' + cleanTxt,
           hintLine + 'If you need exact lines/symbols not already in chat, reply ONLY with ' + TOK_PULL + ' ... ' + TOK_END_PULL + ' (e.g. path:start-end, path#symbol, or grep:term).',
@@ -1341,9 +1370,102 @@ var state = 'IDLE';
     } catch (e) {}
   }
 
+  function hubCaveats(action) {
+    return action === 'trades'
+      ? '\n(VIRTUAL rows = skipped signals: exclude from win rate and PnL. cum_session_pnl/session_drawdown are push-time snapshots, not per-trade. balance_after can lag one trade.)'
+      : '';
+  }
+
+  async function fetchHubBlock(sp) {
+    var query = sp.query || '';
+    if (sp.action === 'trades' && !/(^|&)limit=/i.test(query)) query += (query ? '&' : '') + 'limit=50';
+    var label = sp.action + (query ? '?' + query : '');
+    if (!HUB_ACTIONS[sp.action]) return '[HUB UNKNOWN] hub:' + label + ' - use hub:trades, hub:daily, hub:state or hub:dashboard';
+    if (!window.DevHubClient || typeof window.DevHubClient.readHubData !== 'function') {
+      return '[HUB ERROR] hub:' + label + ' - DevHubClient.readHubData missing (hard reload EXTOS)';
+    }
+    var r;
+    try { r = await window.DevHubClient.readHubData(sp.action, query); }
+    catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+    if (!r || !r.ok) return '[HUB ERROR] hub:' + label + ' - ' + String((r && r.error) || 'failed');
+    var body = String(r.text || '');
+    var cut = '';
+    if (body.length > HUB_MAX_CHARS) {
+      body = body.slice(0, HUB_MAX_CHARS);
+      cut = '\n[TRUNCATED at ' + HUB_MAX_CHARS + ' chars - narrow with limit= or date=YYYY-MM-DD]';
+    }
+    return '==== HUB DATA: ' + label + ' ====\n' + body + cut + hubCaveats(sp.action);
+  }
+
+  function formatTradeSnapshot(data, rawText) {
+    var head = '=== DRVBOT TRADE SNAPSHOT (DEV_HUB sheet; context only - ignore unless the task is about trades) ===';
+    var tail = 'More: pull hub:trades?kind=REAL&limit=50 | hub:daily | hub:state | hub:dashboard. Only trades from the current day are pushed to the sheet. VIRTUAL rows are skipped signals.';
+    var rows = null;
+    if (Array.isArray(data)) rows = data;
+    else if (data && typeof data === 'object') {
+      var ks = Object.keys(data);
+      for (var i = 0; i < ks.length && !rows; i++) { if (Array.isArray(data[ks[i]])) rows = data[ks[i]]; }
+    }
+    if (!rows) return head + '\n' + String(rawText || '').slice(0, TRADE_SNAPSHOT_MAX_CHARS) + '\n' + tail;
+    rows = rows.filter(function (r) { return r && typeof r === 'object' && String(r.record_kind || 'REAL').toUpperCase() !== 'VIRTUAL'; });
+    if (!rows.length) return head + '\n(no REAL trades returned)\n' + tail;
+    var sorted = rows[0].timestamp_utc != null;
+    if (sorted) {
+      rows = rows.slice().sort(function (a, b) {
+        var x = String(a.timestamp_utc), y = String(b.timestamp_utc);
+        return y < x ? -1 : (y > x ? 1 : 0);
+      });
+    }
+    rows = rows.slice(0, TRADE_SNAPSHOT_ROWS);
+    var pref = ['timestamp_ist', 'pair', 'direction', 'stake', 'mg_step', 'outcome', 'profit', 'cum_day_pnl', 'balance_after'];
+    var cols = pref.filter(function (k) { return rows[0][k] !== undefined; });
+    var lines = [];
+    if (cols.length >= 3) {
+      lines.push(cols.join('|'));
+      rows.forEach(function (r) {
+        lines.push(cols.map(function (k) { return String(r[k] == null ? '' : r[k]); }).join('|'));
+      });
+    } else {
+      rows.forEach(function (r) { lines.push(JSON.stringify(r)); });
+    }
+    var net = 0, w = 0, l = 0;
+    rows.forEach(function (r) {
+      var pv = parseFloat(r.profit);
+      if (isFinite(pv)) { net += pv; if (pv > 0) w++; else if (pv < 0) l++; }
+    });
+    var sum = rows.length + ' REAL trades' + (sorted ? ' (newest first)' : '') +
+      ' | profit>0: ' + w + ' | profit<0: ' + l + ' | net profit: ' + (Math.round(net * 100) / 100);
+    var out = head + '\n' + sum + '\n' + lines.join('\n');
+    if (out.length > TRADE_SNAPSHOT_MAX_CHARS) out = out.slice(0, TRADE_SNAPSHOT_MAX_CHARS) + '\n[TRUNCATED]';
+    return out + '\n' + tail;
+  }
+
+  async function fetchTradeSnapshot(repo) {
+    if (!TRADE_SNAPSHOT_REPOS[String(repo || '').toLowerCase()]) return '';
+    var C = window.DevHubClient;
+    if (!C || typeof C.readHubData !== 'function') return '';
+    try {
+      var r = await Promise.race([
+        C.readHubData('trades', 'kind=REAL&limit=' + TRADE_SNAPSHOT_ROWS, 8000),
+        new Promise(function (res) { setTimeout(function () { res({ ok: false, error: 'timeout' }); }, 9000); })
+      ]);
+      if (!r || !r.ok) {
+        var why = String((r && r.error) || 'failed');
+        addLog('WARN', 'Trade snapshot skipped: ' + why);
+        return '[TRADE SNAPSHOT UNAVAILABLE: ' + why.slice(0, 120) + ' - pull hub:trades?kind=REAL&limit=50 if the task needs trades]';
+      }
+      var block = formatTradeSnapshot(r.json, r.text);
+      addLog('OK', 'Trade snapshot ready (' + block.length + 'c)');
+      return block;
+    } catch (e) {
+      addLog('WARN', 'Trade snapshot error: ' + String((e && e.message) || e));
+      return '';
+    }
+  }
+
   async function handleInternalPull(pullReq, rawSig, fromManualPassive) {
     if (busy) return;
-    if (rawSig === lastPullSig) return;
+    if (rawSig === lastPullSig && lastPullAt && (Date.now() - lastPullAt) < SAME_PULL_WINDOW_MS) return;
     busy = true;
     try {
       if (fromManualPassive && lastPullAt && (Date.now() - lastPullAt > 90000)) {
@@ -1374,7 +1496,7 @@ var state = 'IDLE';
       if (window.DevHubClient && typeof window.DevHubClient.readFileLive === 'function') {
         for (var i = 0; i < pullReq.specs.length; i++) {
           var sp = pullReq.specs[i];
-          if (sp.path && !(sp.path in ws)) {
+          if (sp.path && (!(sp.path in ws) || !ws[sp.path])) {
             try {
               var live = await window.DevHubClient.readFileLive(repo, sp.path);
               if (live && live.ok && live.exists) ws[sp.path] = live.content;
@@ -1384,7 +1506,15 @@ var state = 'IDLE';
       }
 
       pullTurnCounter++;
-      var res = resolveSliceSpecs(repo, ws, pullReq.specs, sentSlices, 'pull#' + pullTurnCounter);
+      var fileSpecs = pullReq.specs.filter(function (s) { return s.kind !== 'hub'; });
+      var hubSpecs = pullReq.specs.filter(function (s) { return s.kind === 'hub'; });
+      var res = resolveSliceSpecs(repo, ws, fileSpecs, sentSlices, 'pull#' + pullTurnCounter);
+      for (var hi = 0; hi < hubSpecs.length; hi++) {
+        var hubBlock = await fetchHubBlock(hubSpecs[hi]);
+        res.text = (res.text ? res.text + '\n\n' : '') + hubBlock;
+        res.resolvedCount++;
+        res.totalChars += hubBlock.length;
+      }
       addLog('OK', 'INTERNAL PULL #' + pullHopCount + ' (' + repo + '): ' + res.resolvedCount + ' slice(s), ' + res.dedupCount + ' dedup, ' + res.totalChars + 'c');
 
       var replyMsg = [
@@ -1621,7 +1751,7 @@ var state = 'IDLE';
       var passivePull = parsePullRequest(d.aiReply);
       if (passivePull.ok && passivePull.hasExplicitEnd && !parseStrictPatch(d.aiReply).ok) {
         var pSig = d.aiReply.length + ':' + d.aiReply.slice(0, 80) + ':' + d.aiReply.slice(-80);
-        if (pSig !== lastPullSig) {
+        if (pSig !== lastPullSig || !lastPullAt || (Date.now() - lastPullAt) >= SAME_PULL_WINDOW_MS) {
           clearTimeout(endTimer);
           handleInternalPull(passivePull, pSig, true);
           return;

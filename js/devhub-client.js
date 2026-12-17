@@ -1073,6 +1073,43 @@
     }, 8000);
   }
 
+  /* HUB_READ_V1: read-only DEV_HUB sheet data (?action=trades|daily|state|dashboard) for the hub: pull verb and the DRVBOT first-prompt snapshot */
+  var HUB_READ_ACTIONS = { trades: 1, daily: 1, state: 1, dashboard: 1 };
+
+  async function readHubData(action, query, timeoutMs) {
+    var act = String(action || '').toLowerCase();
+    if (!HUB_READ_ACTIONS[act]) return { ok: false, error: 'unknown hub action: ' + act };
+    var c = getConfig();
+    if (!c.url) return { ok: false, error: 'DEV_HUB_EXEC_URL not configured' };
+    var parts = ['action=' + encodeURIComponent(act)];
+    String(query || '').replace(/^\?/, '').split('&').forEach(function (kv) {
+      var clean = kv.replace(/[^A-Za-z0-9_=.,:%\/+\-]/g, '');
+      var name = clean.split('=')[0].toLowerCase();
+      if (!clean || !name || name === 'action' || name === 'key') return;
+      parts.push(clean);
+    });
+    if (c.apiKey) parts.push('key=' + encodeURIComponent(c.apiKey));
+    var sep = c.url.indexOf('?') >= 0 ? '&' : '?';
+    var ctl = new AbortController();
+    var tm = setTimeout(function () { ctl.abort(); }, timeoutMs || 15000);
+    try {
+      var res = await fetch(c.url + sep + parts.join('&'), { redirect: 'follow', cache: 'no-store', signal: ctl.signal });
+      clearTimeout(tm);
+      var txt = await res.text();
+      if (/^\s*<(!doctype|html)/i.test(txt)) {
+        return { ok: false, error: 'returned HTML (HTTP ' + res.status + ') - web app not deployed as "Anyone" or an old version is live' };
+      }
+      var data = null;
+      try { data = JSON.parse(txt); } catch (e0) {}
+      if (data && data.ok === false) return { ok: false, error: String(data.error || 'ok:false'), json: data };
+      if (!res.ok) return { ok: false, error: 'HTTP ' + res.status };
+      return { ok: true, text: txt, json: data };
+    } catch (err) {
+      clearTimeout(tm);
+      return { ok: false, error: 'Network/Timeout: ' + String((err && err.message) || err) };
+    }
+  }
+
   syncConfigFromFirebase();
 
   window.DevHubClient = {
@@ -1085,6 +1122,7 @@
     fetchRepos: fetchRepos,
     syncRepo: syncRepo,
     readFileLive: readFileLive,
+    readHubData: readHubData,
     preflightValidate: preflightValidate,
     dispatchPatch: dispatchPatch,
     dispatchBatch: dispatchBatch,
