@@ -28,6 +28,15 @@
   var TRADE_SNAPSHOT_REPOS = { drvbot: 1 };
   var TRADE_SNAPSHOT_ROWS = 15;
   var TRADE_SNAPSHOT_MAX_CHARS = 3500;
+  var STATS_MAX_ROWS = 1000;
+
+  function istDate() {
+    try {
+      return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    } catch (e) {
+      return new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+    }
+  }
 
   function istNow() {
     try {
@@ -1103,7 +1112,7 @@ var state = 'IDLE';
     if (TRADE_SNAPSHOT_REPOS[String(repoName).toLowerCase()]) {
       lines.push(
         '',
-        'TRADE DATA: for trade / PnL / balance / bot-state questions (never for code) pull from the DEV_HUB sheet: put hub:trades?kind=REAL&limit=50 (or hub:daily, hub:state, hub:dashboard) as a line inside the pull block. VIRTUAL rows are skipped signals: exclude them from win rate and PnL. cum_session_pnl and session_drawdown are push-time snapshots, not per-trade.'
+        'TRADE DATA: the TRADE SNAPSHOT below is ONLY the last 15 trades, never the day total. For win/loss counts, totals, win rate or PnL over a day, put hub:stats (today) or hub:stats?date=YYYY-MM-DD as a line inside the pull block: EXTOS counts every row exactly and replies with the numbers, so never count rows yourself. For raw rows use hub:trades?kind=REAL&limit=50 (also hub:daily, hub:state, hub:dashboard). VIRTUAL rows are skipped signals: exclude them from win rate and PnL. cum_session_pnl and session_drawdown are push-time snapshots, not per-trade.'
       );
     }
 
@@ -1296,8 +1305,8 @@ var state = 'IDLE';
         msg = window.UniversalRepo.buildPrompt(p.rec.id, cleanTxt, named.length ? named : undefined);
       } else {
         var hintLine = named.length ? ('Hinted file(s): ' + named.join(', ') + '\n') : '';
-        if (TRADE_SNAPSHOT_REPOS[String(repo).toLowerCase()] && /trade|pnl|profit|balance|win ?rate|drawdown|session/i.test(cleanTxt)) {
-          hintLine += 'For trade/PnL/balance data put hub:trades?kind=REAL&limit=N (or hub:daily, hub:state) in the pull block.\n';
+        if (TRADE_SNAPSHOT_REPOS[String(repo).toLowerCase()] && /trade|pnl|profit|balance|\bwin(?:s|rate| rate)?\b|\bloss(?:es)?\b|drawdown|session/i.test(cleanTxt)) {
+          hintLine += 'For win/loss counts or day totals put hub:stats (or hub:stats?date=YYYY-MM-DD) in the pull block; for raw rows hub:trades?kind=REAL&limit=N (also hub:daily, hub:state). Never count rows from the snapshot.\n';
         }
         msg = [
           '[TASK ' + repo + '] ' + cleanTxt,
@@ -1376,11 +1385,72 @@ var state = 'IDLE';
       : '';
   }
 
+  async function fetchStatsBlock(sp) {
+    var q = sp.query || '';
+    var dm = /(?:^|&)date=(\d{4}-\d{2}-\d{2})/i.exec(q);
+    var date = dm ? dm[1] : istDate();
+    var pm = /(?:^|&)pair=([A-Za-z0-9_]+)/i.exec(q);
+    var label = 'stats?date=' + date + (pm ? '&pair=' + pm[1] : '');
+    var C = window.DevHubClient;
+    if (!C || typeof C.readHubData !== 'function') return '[HUB ERROR] hub:' + label + ' - DevHubClient.readHubData missing (hard reload EXTOS)';
+    var r;
+    try { r = await C.readHubData('trades', 'kind=REAL&date=' + date + (pm ? '&pair=' + pm[1] : '') + '&limit=' + STATS_MAX_ROWS, 25000); }
+    catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+    if (!r || !r.ok) return '[HUB ERROR] hub:' + label + ' - ' + String((r && r.error) || 'failed');
+    var rows = null, data = r.json;
+    if (Array.isArray(data)) rows = data;
+    else if (data && typeof data === 'object') {
+      var ks = Object.keys(data);
+      for (var i = 0; i < ks.length && !rows; i++) { if (Array.isArray(data[ks[i]])) rows = data[ks[i]]; }
+    }
+    if (!rows) return '[HUB ERROR] hub:' + label + ' - reply had no rows array';
+    var seen = {}, dups = 0, real = [];
+    rows.forEach(function (x) {
+      if (!x || typeof x !== 'object' || String(x.record_kind || 'REAL').toUpperCase() === 'VIRTUAL') return;
+      var id = x.contract_id != null ? String(x.contract_id) : '';
+      if (id) { if (seen[id]) { dups++; return; } seen[id] = 1; }
+      real.push(x);
+    });
+    if (!real.length) return '==== HUB STATS: ' + label + ' ====\nREAL trades: 0 (no rows for this date: no trades yet, or the date filter uses a different day boundary)';
+    var w = 0, l = 0, z = 0, net = 0;
+    real.forEach(function (x) {
+      var pv = parseFloat(x.profit);
+      if (!isFinite(pv)) return;
+      net += pv;
+      if (pv > 0) w++; else if (pv < 0) l++; else z++;
+    });
+    net = Math.round(net * 100) / 100;
+    var hasTs = real[0].timestamp_utc != null;
+    var ord = hasTs ? real.slice().sort(function (a, b) {
+      var x = String(a.timestamp_utc), y = String(b.timestamp_utc);
+      return x < y ? -1 : (x > y ? 1 : 0);
+    }) : real;
+    var first = ord[0], last = ord[ord.length - 1];
+    var tsKey = last.timestamp_ist != null ? 'timestamp_ist' : 'timestamp_utc';
+    var out = [
+      '==== HUB STATS: ' + label + ' (counted by EXTOS from every returned REAL row; VIRTUAL skipped) ====',
+      'REAL trades: ' + real.length + ' | wins (profit>0): ' + w + ' | losses (profit<0): ' + l + (z ? ' | zero-profit: ' + z : ''),
+      'win rate: ' + (Math.round(w / real.length * 1000) / 10) + '% | net profit: ' + net,
+      'range: ' + first[tsKey] + ' -> ' + last[tsKey]
+    ];
+    if (hasTs && last.cum_day_pnl !== undefined && last.cum_day_pnl !== '') {
+      var cum = parseFloat(last.cum_day_pnl);
+      if (isFinite(cum)) {
+        out.push('day-PnL check: sum(profit)=' + net + ' vs newest cum_day_pnl=' + cum + ' -> ' +
+          (Math.abs(cum - net) <= 0.05 ? 'OK, rows complete' : 'MISMATCH (' + (Math.round((cum - net) * 100) / 100) + '): rows missing, capped, or a different day boundary - say the counts are unverified'));
+      }
+    }
+    if (dups) out.push('duplicates removed (same contract_id): ' + dups);
+    if (rows.length >= STATS_MAX_ROWS) out.push('[WARNING] ' + rows.length + ' rows returned = fetch cap; counts may be incomplete');
+    return out.join('\n');
+  }
+
   async function fetchHubBlock(sp) {
+    if (sp.action === 'stats') return fetchStatsBlock(sp);
     var query = sp.query || '';
     if (sp.action === 'trades' && !/(^|&)limit=/i.test(query)) query += (query ? '&' : '') + 'limit=50';
     var label = sp.action + (query ? '?' + query : '');
-    if (!HUB_ACTIONS[sp.action]) return '[HUB UNKNOWN] hub:' + label + ' - use hub:trades, hub:daily, hub:state or hub:dashboard';
+    if (!HUB_ACTIONS[sp.action]) return '[HUB UNKNOWN] hub:' + label + ' - use hub:stats, hub:trades, hub:daily, hub:state or hub:dashboard';
     if (!window.DevHubClient || typeof window.DevHubClient.readHubData !== 'function') {
       return '[HUB ERROR] hub:' + label + ' - DevHubClient.readHubData missing (hard reload EXTOS)';
     }
@@ -1398,8 +1468,8 @@ var state = 'IDLE';
   }
 
   function formatTradeSnapshot(data, rawText) {
-    var head = '=== DRVBOT TRADE SNAPSHOT (DEV_HUB sheet; context only - ignore unless the task is about trades) ===';
-    var tail = 'More: pull hub:trades?kind=REAL&limit=50 | hub:daily | hub:state | hub:dashboard. Only trades from the current day are pushed to the sheet. VIRTUAL rows are skipped signals.';
+    var head = '=== DRVBOT TRADE SNAPSHOT (LAST 15 TRADES ONLY - NOT the day total; for totals pull hub:stats) ===';
+    var tail = 'Day totals / win-loss counts: pull hub:stats (exact). Raw rows: hub:trades?kind=REAL&limit=50 | hub:daily | hub:state | hub:dashboard. Only trades from the current day are pushed to the sheet. VIRTUAL rows are skipped signals.';
     var rows = null;
     if (Array.isArray(data)) rows = data;
     else if (data && typeof data === 'object') {
@@ -1433,8 +1503,9 @@ var state = 'IDLE';
       var pv = parseFloat(r.profit);
       if (isFinite(pv)) { net += pv; if (pv > 0) w++; else if (pv < 0) l++; }
     });
-    var sum = rows.length + ' REAL trades' + (sorted ? ' (newest first)' : '') +
-      ' | profit>0: ' + w + ' | profit<0: ' + l + ' | net profit: ' + (Math.round(net * 100) / 100);
+    var sum = 'last ' + rows.length + ' REAL trades' + (sorted ? ' (newest first)' : '') +
+      ' | profit>0: ' + w + ' | profit<0: ' + l + ' | net of these: ' + (Math.round(net * 100) / 100) +
+      (sorted && rows[0].cum_day_pnl !== undefined && rows[0].cum_day_pnl !== '' ? ' | day PnL now: ' + rows[0].cum_day_pnl : '');
     var out = head + '\n' + sum + '\n' + lines.join('\n');
     if (out.length > TRADE_SNAPSHOT_MAX_CHARS) out = out.slice(0, TRADE_SNAPSHOT_MAX_CHARS) + '\n[TRUNCATED]';
     return out + '\n' + tail;
