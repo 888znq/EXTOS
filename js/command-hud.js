@@ -5,6 +5,9 @@
   var GEMINI_URL = 'https://gemini.google.com/app';
   var DEFAULT_PREVIEW_URL = 'https://drvbot-bridge-888znq.onrender.com/';
   var LS_LEGACY_UI = 'split-view:cmd-legacy-ui';
+  var LS_SYNCED_REPOS = 'extos:synced-repos-v1';
+  var DEFAULT_GH_OWNER = '888znq';
+  var GH_TOKEN_RE = /^(?:ghp_|gho_|ghu_|ghs_|github_pat_)[A-Za-z0-9_]{10,}$/;
 
   var KNOWN_URLS = {
     DRVBOT: 'https://drvbot-bridge-888znq.onrender.com/',
@@ -24,6 +27,8 @@
   var drawerOpen = false;
   var hcPopOpen = false;
   var repos = [];
+  var repoSyncInFlight = null;
+  var lastRepoSyncAt = 0;
   var ui = {};
 
   /* BARE_METAL_TELEMETRY_PILL_V1 */
@@ -206,21 +211,31 @@
 
   function populateRepoDropdown() {
     if (!ui.repoSel) return;
-    var active = window.PatchOrchestrator ? window.PatchOrchestrator.getActiveRepo() : 'DRVBOT';
-    var list = repos.length ? repos : Object.keys(KNOWN_URLS).map(function (k) { return { id: '888znq/' + k, name: k, url: KNOWN_URLS[k] }; });
-    var sig = list.map(function (r) { return r.name; }).join('|');
+    var active = window.PatchOrchestrator ? window.PatchOrchestrator.getActiveRepo() : '';
+    var list = repos.slice();
+    var sig = list.length ? list.map(function (r) { return r.name; }).join('|') : '__SYNCING__';
     if (ui.repoSel.dataset.sig !== sig) {
       ui.repoSel.textContent = '';
-      list.forEach(function (r) {
-        var o = document.createElement('option');
-        o.value = r.name;
-        o.textContent = r.name;
-        ui.repoSel.appendChild(o);
-      });
+      if (!list.length) {
+        var ph = document.createElement('option');
+        ph.value = '';
+        ph.textContent = 'Syncing...';
+        ph.disabled = true;
+        ui.repoSel.appendChild(ph);
+      } else {
+        list.forEach(function (r) {
+          var o = document.createElement('option');
+          o.value = r.name;
+          o.textContent = r.name;
+          ui.repoSel.appendChild(o);
+        });
+      }
       ui.repoSel.dataset.sig = sig;
     }
-    var match = list.find(function (r) { return r.name.toLowerCase() === active.toLowerCase(); });
+    if (!list.length) return;
+    var match = active ? list.find(function (r) { return r.name.toLowerCase() === active.toLowerCase(); }) : null;
     if (match && ui.repoSel.value !== match.name) ui.repoSel.value = match.name;
+    else if (!match && ui.repoSel.value !== list[0].name) ui.repoSel.value = list[0].name;
   }
 
   function paintModeToggle(mode) {
@@ -407,7 +422,7 @@
 
     bSave.addEventListener('click', function () {
       window.DevHubClient.setConfig({ url: iUrl.value, apiKey: iKey.value, mode: 'hub' });
-      refreshRepoList();
+      refreshRepoList(true);
       modal.classList.remove('open');
     });
     bClose.addEventListener('click', function () { modal.classList.remove('open'); });
@@ -421,13 +436,211 @@
     };
   }
 
-  async function refreshRepoList() {
-    if (!window.DevHubClient) return;
-    var res = await window.DevHubClient.fetchRepos();
-    if (res && Array.isArray(res.repos) && res.repos.length) {
-      repos = res.repos;
-      populateRepoDropdown();
+  function readSyncedRepoCache() {
+    try {
+      var raw = localStorage.getItem(LS_SYNCED_REPOS);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      return (parsed && Array.isArray(parsed.repos)) ? parsed : null;
+    } catch (e) {
+      return null;
     }
+  }
+
+  function writeSyncedRepoCache(payload) {
+    try {
+      localStorage.setItem(LS_SYNCED_REPOS, JSON.stringify(payload));
+    } catch (e) {}
+  }
+
+  function extractGhToken(val, depth) {
+    if (!val || depth > 4) return '';
+    if (typeof val === 'string') {
+      var s = val.trim();
+      if (GH_TOKEN_RE.test(s)) return s;
+      if ((s.charAt(0) === '{' || s.charAt(0) === '[') && s.length < 20000) {
+        try { return extractGhToken(JSON.parse(s), depth + 1); } catch (e) {}
+      }
+      return '';
+    }
+    if (typeof val === 'object') {
+      var keys = Object.keys(val);
+      var lim = Math.min(keys.length, 60);
+      for (var i = 0; i < lim; i++) {
+        var found = extractGhToken(val[keys[i]], depth + 1);
+        if (found) return found;
+      }
+    }
+    return '';
+  }
+
+  function readChromeStorageArea(area) {
+    return new Promise(function (resolve) {
+      if (!area || typeof area.get !== 'function') { resolve(null); return; }
+      try {
+        area.get(null, function (items) {
+          void (window.chrome && chrome.runtime && chrome.runtime.lastError);
+          resolve(items || null);
+        });
+      } catch (e) { resolve(null); }
+    });
+  }
+
+  async function findGitHubToken() {
+    var sources = [];
+    try { if (window.DevHubClient && typeof window.DevHubClient.getConfig === 'function') sources.push(window.DevHubClient.getConfig()); } catch (e) {}
+    try { if (window.HotCache && typeof window.HotCache.getConfig === 'function') sources.push(window.HotCache.getConfig()); } catch (e) {}
+    try { if (window.HotCache && typeof window.HotCache.getToken === 'function') sources.push(window.HotCache.getToken()); } catch (e) {}
+    for (var i = 0; i < sources.length; i++) {
+      var t = extractGhToken(sources[i], 0);
+      if (t) return t;
+    }
+    try {
+      for (var li = 0; li < localStorage.length; li++) {
+        var k = localStorage.key(li);
+        if (!k || k === LS_SYNCED_REPOS) continue;
+        var lt = extractGhToken(localStorage.getItem(k), 0);
+        if (lt) return lt;
+      }
+    } catch (e2) {}
+    if (window.chrome && chrome.storage) {
+      var loc = await readChromeStorageArea(chrome.storage.local);
+      var ct = extractGhToken(loc, 0);
+      if (ct) return ct;
+      var syn = await readChromeStorageArea(chrome.storage.sync);
+      var st = extractGhToken(syn, 0);
+      if (st) return st;
+    }
+    return '';
+  }
+
+  async function fetchGitHubRepoPages(baseUrl, token, etag) {
+    var all = [];
+    var page1Etag = '';
+    for (var page = 1; page <= 5; page++) {
+      var headers = { Accept: 'application/vnd.github+json' };
+      if (token) headers.Authorization = 'Bearer ' + token;
+      if (page === 1 && etag) headers['If-None-Match'] = etag;
+      var sep = baseUrl.indexOf('?') >= 0 ? '&' : '?';
+      var res = await fetch(baseUrl + sep + 'page=' + page, {
+        method: 'GET',
+        headers: headers,
+        cache: 'no-store'
+      });
+      if (page === 1 && res.status === 304) return { ok: true, notModified: true };
+      if (!res.ok) return { ok: false, status: res.status };
+      if (page === 1) page1Etag = res.headers.get('etag') || '';
+      var batch = await res.json();
+      if (!Array.isArray(batch)) return { ok: false, status: 500 };
+      all = all.concat(batch);
+      if (batch.length < 100) break;
+    }
+    return { ok: true, notModified: false, repos: all, etag: page1Etag };
+  }
+
+  async function fetchLiveGitHubRepos(force) {
+    var cached = readSyncedRepoCache();
+    var token = await findGitHubToken();
+    var canEtag = function (mode) {
+      return !force && cached && cached.authMode === mode && cached.etag && cached.repos.length > 0 && cached.repos.length < 100;
+    };
+
+    if (token) {
+      try {
+        var authRes = await fetchGitHubRepoPages(
+          'https://api.github.com/user/repos?per_page=100&affiliation=owner&sort=updated',
+          token,
+          canEtag('auth') ? cached.etag : ''
+        );
+        if (authRes.ok) {
+          if (authRes.notModified) return { ok: true, notModified: true, usedAuth: true, repos: cached.repos, etag: cached.etag };
+          var ownerMatches = authRes.repos.filter(function (r) {
+            return r && r.owner && String(r.owner.login || '').toLowerCase() === DEFAULT_GH_OWNER.toLowerCase();
+          });
+          return {
+            ok: true,
+            notModified: false,
+            usedAuth: true,
+            repos: ownerMatches.length ? ownerMatches : authRes.repos,
+            etag: authRes.etag
+          };
+        }
+      } catch (e) {}
+    }
+
+    try {
+      var pubRes = await fetchGitHubRepoPages(
+        'https://api.github.com/users/' + encodeURIComponent(DEFAULT_GH_OWNER) + '/repos?per_page=100&type=owner&sort=updated',
+        '',
+        canEtag('public') ? cached.etag : ''
+      );
+      if (pubRes.ok) {
+        if (pubRes.notModified) return { ok: true, notModified: true, usedAuth: false, repos: cached.repos, etag: cached.etag };
+        return { ok: true, notModified: false, usedAuth: false, repos: pubRes.repos, etag: pubRes.etag };
+      }
+    } catch (e2) {}
+
+    return { ok: false };
+  }
+
+  async function refreshRepoList(force) {
+    if (repoSyncInFlight) return repoSyncInFlight;
+    repoSyncInFlight = (async function () {
+      var hubPromise = (window.DevHubClient && typeof window.DevHubClient.fetchRepos === 'function')
+        ? Promise.resolve(window.DevHubClient.fetchRepos()).catch(function () { return null; })
+        : Promise.resolve(null);
+      var ghPromise = fetchLiveGitHubRepos(!!force).catch(function () { return { ok: false }; });
+
+      var results = await Promise.all([ghPromise, hubPromise]);
+      var ghRes = results[0] || { ok: false };
+      var hubRes = results[1];
+      var hubList = (hubRes && Array.isArray(hubRes.repos)) ? hubRes.repos : [];
+      var hubByName = {};
+      hubList.forEach(function (r) {
+        if (r && r.name) hubByName[String(r.name).toLowerCase()] = r;
+      });
+
+      if (ghRes.ok) {
+        lastRepoSyncAt = Date.now();
+        if (ghRes.notModified && Array.isArray(ghRes.repos)) {
+          repos = ghRes.repos.map(function (r) {
+            var hub = r && r.name ? hubByName[String(r.name).toLowerCase()] : null;
+            return (hub && hub.url && !r.url) ? Object.assign({}, r, { url: hub.url }) : r;
+          });
+        } else {
+          repos = (ghRes.repos || []).filter(function (g) { return g && g.name; }).map(function (g) {
+            var name = String(g.name).trim();
+            var hub = hubByName[name.toLowerCase()] || null;
+            var id = g.full_name || (hub && hub.id) || (DEFAULT_GH_OWNER + '/' + name);
+            var homepage = (g.homepage && /^https?:\/\//i.test(String(g.homepage).trim())) ? String(g.homepage).trim() : '';
+            var apkUrl = /-apk$/i.test(name) ? ('https://github.com/' + id + '/releases/tag/latest') : '';
+            var pagesUrl = g.has_pages ? ('https://' + DEFAULT_GH_OWNER.toLowerCase() + '.github.io/' + name + '/') : '';
+            var item = {
+              id: id,
+              name: name,
+              url: (hub && hub.url) || KNOWN_URLS[name.toUpperCase()] || homepage || apkUrl || pagesUrl || '',
+              private: !!g.private,
+              default_branch: g.default_branch || (hub && hub.default_branch) || 'main'
+            };
+            if (hub && hub.kind) item.kind = hub.kind;
+            return item;
+          });
+          writeSyncedRepoCache({
+            repos: repos,
+            etag: ghRes.etag || '',
+            authMode: ghRes.usedAuth ? 'auth' : 'public',
+            ts: lastRepoSyncAt
+          });
+        }
+        populateRepoDropdown();
+      } else if (!repos.length && hubList.length) {
+        repos = hubList;
+        populateRepoDropdown();
+      }
+    })().finally(function () {
+      repoSyncInFlight = null;
+    });
+    return repoSyncInFlight;
   }
 
   function mountHud() {
@@ -660,7 +873,10 @@
     closeBtn.addEventListener('click', function () { setDrawer(false); });
     legacyBtn.addEventListener('click', function () { applyLegacyUi(document.body.classList.contains('cmd-clean-ui')); });
     cfgBtn.addEventListener('click', openCfg);
-    reloadBtn.addEventListener('click', reloadLeftPreview);
+    reloadBtn.addEventListener('click', function () {
+      refreshRepoList(true);
+      reloadLeftPreview();
+    });
     ui.reaskBtn.addEventListener('click', function () { window.PatchOrchestrator.reaskAsPatch(); });
     ui.rollbackBtn.addEventListener('click', function () { window.PatchOrchestrator.rollbackLast(); });
     retryBtn.addEventListener('click', function () { window.PatchOrchestrator.retryNow(); });
@@ -704,8 +920,16 @@
       renderHotCacheTelemetry(ev && ev.detail);
     });
 
+    var cachedRepos = readSyncedRepoCache();
+    if (cachedRepos && cachedRepos.repos.length) repos = cachedRepos.repos;
     populateRepoDropdown();
-    refreshRepoList();
+    refreshRepoList(false);
+    var syncOnFocus = function () {
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - lastRepoSyncAt > 15000) refreshRepoList(false);
+    };
+    window.addEventListener('focus', syncOnFocus);
+    document.addEventListener('visibilitychange', syncOnFocus);
     setTimeout(ensureFiftyFiftySplit, 250);
     setTimeout(function () {
       if (window.PatchOrchestrator) window.PatchOrchestrator.pingGeminiPanes();
@@ -2095,9 +2319,7 @@
         { name: 'GitHub', url: 'https://github.com/888znq' },
         { name: 'Gemini', url: GEMINI_URL }
       ];
-      var srcRepos = repos.length ? repos.slice(0, 8) : Object.keys(KNOWN_URLS).slice(0, 8).map(function (k) {
-        return { name: k, url: KNOWN_URLS[k] };
-      });
+      var srcRepos = repos.length ? repos.slice(0, 8) : [];
       srcRepos.forEach(function (r) {
         if (r && r.url) quick.push({ name: r.name, url: r.url });
       });
