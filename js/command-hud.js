@@ -571,10 +571,18 @@
       }
     });
 
+    ui.tabsBtn = el('button', 'cmd-btn-tabs');
+    ui.tabsBtn.type = 'button';
+    ui.tabsBtn.setAttribute('aria-label', 'EXTOS Internal Tabs');
+    ui.tabsDot = el('span', 'cmd-tabs-dot');
+    ui.tabsCount = el('span', 'cmd-tabs-count', '', 'TABS');
+    ui.tabsBtn.appendChild(ui.tabsDot);
+    ui.tabsBtn.appendChild(ui.tabsCount);
+
     ui.logsBtn = el('button', 'cmd-btn-logs', '', 'LOGS');
     ui.logsBtn.type = 'button';
 
-    [ui.barFill, pTrack, ui.repoWrap, ui.promptInput, ui.modeToggleBtn, ui.shotBtn, ui.payloadBtn, ui.hcPill, ui.logsBtn]
+    [ui.barFill, pTrack, ui.repoWrap, ui.promptInput, ui.modeToggleBtn, ui.shotBtn, ui.tabsBtn, ui.payloadBtn, ui.hcPill, ui.logsBtn]
       .forEach(function (n) { ui.dock.appendChild(n); });
     ui.stageBar = el('div', 'cmd-stage');
     frame.appendChild(ui.stageBar);
@@ -634,6 +642,15 @@
     ui.shotBtn.addEventListener('click', function () {
       if (window.ExtLightshot) window.ExtLightshot.open();
     });
+
+    ui.tabsBtn.addEventListener('click', function () {
+      if (window.ExtosTabs) window.ExtosTabs.toggleOverlay();
+    });
+    ui.tabsBtn.addEventListener('contextmenu', function (ev) {
+      ev.preventDefault();
+      if (window.ExtosTabs) window.ExtosTabs.toggleCapture();
+    });
+    if (window.ExtosTabs) window.ExtosTabs.syncDockBtn();
 
     ui.payloadBtn.addEventListener('click', function () {
       if (window.PatchOrchestrator) window.PatchOrchestrator.executePayload(ui.promptInput.value);
@@ -1736,6 +1753,732 @@
     }
 
     window.ExtLightshot = { open: open, close: close };
+  })();
+
+  /* EXTOS_INTERNAL_TABS_V1 - Open new-tab links inside EXTOS instead of Chrome new tabs */
+  (function initExtosTabs() {
+    var LS_CAPTURE_KEY = 'extos:capture-new-tabs';
+    var captureEnabled = true;
+    try {
+      if (localStorage.getItem(LS_CAPTURE_KEY) === '0') captureEnabled = false;
+    } catch (e) {}
+
+    var tabs = [];
+    var activeTabId = null;
+    var overlayOpen = false;
+    var nextTabSeq = 1;
+    var myTabId = null;
+    var myWindowId = null;
+    var bypassUntil = 0;
+    var lastOpenUrl = '';
+    var lastOpenAt = 0;
+    var claimedTabs = {};
+    var pendingTabs = {};
+    var nativeWindowOpen = typeof window.open === 'function' ? window.open.bind(window) : null;
+
+    var overlayEl, listEl, urlInput, viewportEl, captureBtn, reloadBtn, toLeftBtn, popoutBtn;
+
+    function toast(msg) {
+      if (typeof window.devToast === 'function') window.devToast(msg, 2400);
+      else if (window.PatchOrchestrator) window.PatchOrchestrator.addLog('INFO', msg);
+    }
+
+    function isInterceptableUrl(raw) {
+      var s = String(raw || '').trim();
+      return /^https?:\/\//i.test(s);
+    }
+
+    function normalizeInputUrl(raw) {
+      var s = String(raw || '').trim();
+      if (!s) return '';
+      if (/^https?:\/\//i.test(s)) return s;
+      if (/^localhost(:\d+)?(\/|$)/i.test(s)) return 'http://' + s;
+      if (/^[\w-]+(\.[\w-]+)+([\/:?#].*)?$/i.test(s) && s.indexOf(' ') < 0) return 'https://' + s;
+      return 'https://www.google.com/search?q=' + encodeURIComponent(s);
+    }
+
+    function labelFromUrl(url) {
+      if (!url) return 'New Tab';
+      try {
+        var u = new URL(url);
+        var host = u.hostname.replace(/^www\./i, '');
+        var seg = u.pathname && u.pathname !== '/' ? u.pathname.replace(/\/$/, '') : '';
+        return seg ? (host + seg.slice(0, 22)) : host;
+      } catch (e) {
+        return String(url).slice(0, 28);
+      }
+    }
+
+    function faviconForUrl(url) {
+      if (!isInterceptableUrl(url)) return '';
+      try {
+        var u = new URL(url);
+        return 'https://www.google.com/s2/favicons?sz=32&domain=' + encodeURIComponent(u.hostname);
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function injectTabStyles() {
+      if (document.getElementById('extos-tabs-style')) return;
+      var st = document.createElement('style');
+      st.id = 'extos-tabs-style';
+      st.textContent =
+        '#cmd-btn-tabs{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 7px;' +
+        'background:#000432;color:#ffffff;border:1px solid rgba(255,255,255,0.32);border-radius:6px;' +
+        'font:700 10px ui-monospace,Menlo,Consolas,monospace;letter-spacing:0.2px;cursor:pointer;' +
+        'white-space:nowrap;flex-shrink:0;outline:none;line-height:1;}' +
+        '#cmd-btn-tabs:hover{border-color:#00ff88;}' +
+        '#cmd-btn-tabs.has-tabs{border-color:#38bdf8;}' +
+        '#cmd-btn-tabs.is-open{background:#0d1f66;border-color:#00ff88;}' +
+        '#cmd-tabs-dot{width:6px;height:6px;border-radius:50%;background:#64748b;flex-shrink:0;}' +
+        '#cmd-tabs-dot.on{background:#00ff88;box-shadow:0 0 6px rgba(0,255,136,0.7);}' +
+        '#extos-tabs-overlay{position:fixed;top:0;left:0;right:0;bottom:38px;background:#000432;' +
+        'display:flex;flex-direction:column;z-index:9000;visibility:hidden;opacity:0;pointer-events:none;' +
+        'font:12px system-ui,-apple-system,Segoe UI,sans-serif;color:#ffffff;}' +
+        '#extos-tabs-overlay.open{visibility:visible;opacity:1;pointer-events:auto;}' +
+        '#extos-tabs-strip{display:flex;align-items:center;gap:4px;height:32px;padding:0 6px;' +
+        'background:#020624;border-bottom:1px solid rgba(255,255,255,0.16);flex-shrink:0;user-select:none;}' +
+        '#extos-tab-workspace{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;' +
+        'border-radius:5px;background:#0b1548;color:#38bdf8;border:1px solid rgba(56,189,248,0.45);' +
+        'font:700 10px ui-monospace,Menlo,Consolas,monospace;cursor:pointer;white-space:nowrap;flex-shrink:0;}' +
+        '#extos-tab-workspace:hover{border-color:#00ff88;color:#ffffff;}' +
+        '#extos-tabs-list{display:flex;align-items:center;gap:3px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;}' +
+        '#extos-tabs-list::-webkit-scrollbar{display:none;}' +
+        '.extos-tab-item{display:inline-flex;align-items:center;gap:5px;height:24px;max-width:196px;min-width:76px;' +
+        'padding:0 5px 0 8px;border-radius:5px;background:rgba(255,255,255,0.06);color:#cbd5e1;' +
+        'border:1px solid rgba(255,255,255,0.14);font:600 11px system-ui,-apple-system,Segoe UI,sans-serif;' +
+        'cursor:pointer;flex-shrink:0;}' +
+        '.extos-tab-item:hover{background:rgba(255,255,255,0.12);color:#ffffff;}' +
+        '.extos-tab-item.active{background:#0d1f66;color:#ffffff;border-color:#00ff88;}' +
+        '.extos-tab-fav{width:13px;height:13px;border-radius:2px;flex-shrink:0;object-fit:contain;}' +
+        '.extos-tab-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;}' +
+        '.extos-tab-close{background:transparent;border:none;color:#94a3b8;font-size:12px;line-height:1;' +
+        'padding:1px 4px;border-radius:3px;cursor:pointer;flex-shrink:0;}' +
+        '.extos-tab-close:hover{background:rgba(255,77,109,0.28);color:#ff4d6d;}' +
+        '.extos-strip-btn{height:24px;padding:0 7px;border-radius:5px;background:rgba(255,255,255,0.07);' +
+        'color:#e2e8f0;border:1px solid rgba(255,255,255,0.22);font:700 10px ui-monospace,Menlo,Consolas,monospace;' +
+        'cursor:pointer;white-space:nowrap;flex-shrink:0;}' +
+        '.extos-strip-btn:hover{border-color:#00ff88;color:#ffffff;}' +
+        '#extos-tab-capture-btn.on{border-color:rgba(0,255,136,0.55);color:#00ff88;}' +
+        '#extos-tabs-toolbar{display:flex;align-items:center;gap:5px;height:32px;padding:0 8px;' +
+        'background:#050b33;border-bottom:1px solid rgba(255,255,255,0.14);flex-shrink:0;}' +
+        '#extos-tab-url{flex:1;min-width:0;height:24px;padding:0 8px;border-radius:5px;background:#000432;' +
+        'color:#ffffff;border:1px solid rgba(255,255,255,0.24);font:11px ui-monospace,Menlo,Consolas,monospace;outline:none;}' +
+        '#extos-tab-url:focus{border-color:#38bdf8;}' +
+        '#extos-tabs-viewport{position:relative;flex:1;min-height:0;background:#000432;overflow:hidden;}' +
+        '.extos-tab-pane{position:absolute;inset:0;display:none;background:#ffffff;}' +
+        '.extos-tab-pane.active{display:flex;flex-direction:column;}' +
+        '.extos-tab-pane.is-start{background:#000432;color:#ffffff;align-items:center;justify-content:center;padding:24px;overflow:auto;}' +
+        '.extos-tab-frame{width:100%;height:100%;border:0;background:#ffffff;flex:1;}' +
+        '.extos-start-card{width:100%;max-width:560px;background:rgba(255,255,255,0.04);' +
+        'border:1px solid rgba(255,255,255,0.16);border-radius:10px;padding:20px;box-sizing:border-box;}' +
+        '.extos-start-title{font:700 13px ui-monospace,Menlo,Consolas,monospace;color:#38bdf8;margin-bottom:12px;letter-spacing:0.6px;}' +
+        '.extos-start-form{display:flex;gap:6px;margin-bottom:14px;}' +
+        '.extos-start-input{flex:1;min-width:0;height:32px;padding:0 10px;border-radius:6px;background:#020624;' +
+        'color:#ffffff;border:1px solid rgba(255,255,255,0.28);font:12px ui-monospace,Menlo,Consolas,monospace;outline:none;}' +
+        '.extos-start-input:focus{border-color:#00ff88;}' +
+        '.extos-start-go{height:32px;padding:0 14px;border-radius:6px;background:#00ff88;color:#000432;' +
+        'border:none;font:800 11px ui-monospace,Menlo,Consolas,monospace;cursor:pointer;}' +
+        '.extos-start-grid{display:flex;flex-wrap:wrap;gap:6px;}' +
+        '.extos-start-chip{padding:5px 10px;border-radius:6px;background:#0b1548;color:#e2e8f0;' +
+        'border:1px solid rgba(255,255,255,0.18);font:700 10px ui-monospace,Menlo,Consolas,monospace;cursor:pointer;}' +
+        '.extos-start-chip:hover{border-color:#00ff88;color:#00ff88;}' +
+        '.extos-start-note{margin-top:12px;font:10px ui-monospace,Menlo,Consolas,monospace;color:#7c8bb5;}';
+      document.head.appendChild(st);
+    }
+
+    function syncOverlayBounds() {
+      if (!overlayEl) return;
+      var bottomPx = 38;
+      if (ui.dock) {
+        var r = ui.dock.getBoundingClientRect();
+        if (r && r.height > 0) bottomPx = Math.max(30, Math.round(window.innerHeight - r.top));
+      }
+      overlayEl.style.bottom = bottomPx + 'px';
+      if (ui.drawer) {
+        var dz = parseInt(window.getComputedStyle(ui.drawer).zIndex, 10);
+        if (dz && dz > 50) overlayEl.style.zIndex = String(Math.min(9000, dz - 10));
+      }
+    }
+
+    function syncDockBtn() {
+      if (!ui.tabsBtn) return;
+      ui.tabsBtn.classList.toggle('has-tabs', tabs.length > 0);
+      ui.tabsBtn.classList.toggle('is-open', overlayOpen);
+      if (ui.tabsDot) ui.tabsDot.classList.toggle('on', captureEnabled);
+      if (ui.tabsCount) ui.tabsCount.textContent = tabs.length ? ('TABS (' + tabs.length + ')') : 'TABS';
+      ui.tabsBtn.title = 'EXTOS New Tabs (' + (captureEnabled ? 'Auto-Capture ON' : 'Auto-Capture OFF') +
+        ') | Click: open/toggle tabs | Right-click: toggle capture';
+      if (captureBtn) {
+        captureBtn.classList.toggle('on', captureEnabled);
+        captureBtn.textContent = captureEnabled ? 'CAPTURE: ON' : 'CAPTURE: OFF';
+      }
+    }
+
+    function ensureOverlay() {
+      if (overlayEl) return;
+      injectTabStyles();
+      overlayEl = el('div', 'extos-tabs-overlay');
+
+      var strip = el('div', 'extos-tabs-strip');
+      var wsBtn = el('button', 'extos-tab-workspace', '', '\u26A1 SPLIT');
+      wsBtn.type = 'button';
+      wsBtn.title = 'Return to 50/50 Split Workspace (Esc)';
+      wsBtn.addEventListener('click', function () { setOverlayOpen(false); });
+
+      listEl = el('div', 'extos-tabs-list');
+
+      var addBtn = el('button', 'extos-tab-add', 'extos-strip-btn', '+');
+      addBtn.type = 'button';
+      addBtn.title = 'New EXTOS Tab (Alt+T)';
+      addBtn.addEventListener('click', function () { openTab('', 'New Tab'); });
+
+      captureBtn = el('button', 'extos-tab-capture-btn', 'extos-strip-btn', '');
+      captureBtn.type = 'button';
+      captureBtn.title = 'Open new-tab links inside EXTOS instead of Chrome';
+      captureBtn.addEventListener('click', function () { toggleCapture(); });
+
+      var closeAllBtn = el('button', 'extos-tab-close-all', 'extos-strip-btn', 'CLOSE ALL');
+      closeAllBtn.type = 'button';
+      closeAllBtn.addEventListener('click', function () { closeAllTabs(); });
+
+      [wsBtn, listEl, addBtn, captureBtn, closeAllBtn].forEach(function (n) { strip.appendChild(n); });
+
+      var toolbar = el('div', 'extos-tabs-toolbar');
+      reloadBtn = el('button', 'extos-tab-reload', 'extos-strip-btn', '\u21BB');
+      reloadBtn.type = 'button';
+      reloadBtn.title = 'Reload current EXTOS tab';
+      reloadBtn.addEventListener('click', function () {
+        var t = getActiveTab();
+        if (t && t.url && t.frame) loadUrlIntoFrame(t.frame, t.url);
+      });
+
+      urlInput = el('input', 'extos-tab-url');
+      urlInput.type = 'text';
+      urlInput.autocomplete = 'off';
+      urlInput.spellcheck = false;
+      urlInput.placeholder = 'Enter URL or search... (Enter to open in this EXTOS tab)';
+      urlInput.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          var target = normalizeInputUrl(urlInput.value);
+          if (!target) return;
+          var t = getActiveTab();
+          if (t) navigateTab(t.id, target);
+          else openTab(target);
+        }
+      });
+
+      toLeftBtn = el('button', 'extos-tab-to-left', 'extos-strip-btn', '\u25E7 LEFT');
+      toLeftBtn.type = 'button';
+      toLeftBtn.title = 'Load this URL into the Left Split Pane';
+      toLeftBtn.addEventListener('click', function () {
+        var t = getActiveTab();
+        var left = document.getElementById('viewTop');
+        if (t && t.url && left) {
+          loadUrlIntoFrame(left, t.url);
+          setOverlayOpen(false);
+          toast('Loaded in left split pane');
+        }
+      });
+
+      popoutBtn = el('button', 'extos-tab-popout', 'extos-strip-btn', '\u2197 CHROME');
+      popoutBtn.type = 'button';
+      popoutBtn.title = 'Open this URL in a normal Chrome tab';
+      popoutBtn.addEventListener('click', function () {
+        var t = getActiveTab();
+        if (t && t.url) openInChromeTab(t.url);
+      });
+
+      [reloadBtn, urlInput, toLeftBtn, popoutBtn].forEach(function (n) { toolbar.appendChild(n); });
+
+      viewportEl = el('div', 'extos-tabs-viewport');
+
+      overlayEl.appendChild(strip);
+      overlayEl.appendChild(toolbar);
+      overlayEl.appendChild(viewportEl);
+      document.body.appendChild(overlayEl);
+
+      window.addEventListener('resize', syncOverlayBounds);
+      syncOverlayBounds();
+      syncDockBtn();
+    }
+
+    function getActiveTab() {
+      for (var i = 0; i < tabs.length; i++) {
+        if (tabs[i].id === activeTabId) return tabs[i];
+      }
+      return null;
+    }
+
+    function setOverlayOpen(open) {
+      ensureOverlay();
+      overlayOpen = !!open && tabs.length > 0;
+      syncOverlayBounds();
+      overlayEl.classList.toggle('open', overlayOpen);
+      syncDockBtn();
+    }
+
+    function renderTabStrip() {
+      if (!listEl) return;
+      listEl.textContent = '';
+      var active = getActiveTab();
+      tabs.forEach(function (t) {
+        var item = el('div', '', 'extos-tab-item' + (t.id === activeTabId ? ' active' : ''));
+        item.title = t.url || 'EXTOS New Tab';
+
+        var favSrc = faviconForUrl(t.url);
+        if (favSrc) {
+          var fav = document.createElement('img');
+          fav.className = 'extos-tab-fav';
+          fav.src = favSrc;
+          fav.alt = '';
+          fav.addEventListener('error', function () { fav.style.display = 'none'; });
+          item.appendChild(fav);
+        }
+
+        item.appendChild(el('span', '', 'extos-tab-title', t.title || labelFromUrl(t.url)));
+
+        var closeBtn = el('button', '', 'extos-tab-close', '\u2715');
+        closeBtn.type = 'button';
+        closeBtn.title = 'Close tab';
+        closeBtn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          closeTab(t.id);
+        });
+        item.appendChild(closeBtn);
+
+        item.addEventListener('click', function () { activateTab(t.id); });
+        item.addEventListener('auxclick', function (ev) {
+          if (ev.button === 1) {
+            ev.preventDefault();
+            closeTab(t.id);
+          }
+        });
+        listEl.appendChild(item);
+      });
+
+      if (urlInput) urlInput.value = active ? (active.url || '') : '';
+      if (reloadBtn) reloadBtn.disabled = !(active && active.url);
+      if (toLeftBtn) toLeftBtn.disabled = !(active && active.url);
+      if (popoutBtn) popoutBtn.disabled = !(active && active.url);
+      syncDockBtn();
+    }
+
+    function buildStartPane(tabObj) {
+      tabObj.pane.textContent = '';
+      tabObj.pane.classList.add('is-start');
+      var card = el('div', '', 'extos-start-card');
+      card.appendChild(el('div', '', 'extos-start-title', 'EXTOS NEW TAB'));
+
+      var form = document.createElement('form');
+      form.className = 'extos-start-form';
+      var inp = el('input', '', 'extos-start-input');
+      inp.type = 'text';
+      inp.placeholder = 'Paste URL or type search...';
+      inp.autocomplete = 'off';
+      var goBtn = el('button', '', 'extos-start-go', 'OPEN');
+      goBtn.type = 'submit';
+      form.appendChild(inp);
+      form.appendChild(goBtn);
+      form.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var target = normalizeInputUrl(inp.value);
+        if (target) navigateTab(tabObj.id, target);
+      });
+      card.appendChild(form);
+
+      var grid = el('div', '', 'extos-start-grid');
+      var quick = [
+        { name: 'Google', url: 'https://www.google.com/' },
+        { name: 'GitHub', url: 'https://github.com/888znq' },
+        { name: 'Gemini', url: GEMINI_URL }
+      ];
+      var srcRepos = repos.length ? repos.slice(0, 8) : Object.keys(KNOWN_URLS).slice(0, 8).map(function (k) {
+        return { name: k, url: KNOWN_URLS[k] };
+      });
+      srcRepos.forEach(function (r) {
+        if (r && r.url) quick.push({ name: r.name, url: r.url });
+      });
+      quick.forEach(function (q) {
+        var chip = el('button', '', 'extos-start-chip', q.name);
+        chip.type = 'button';
+        chip.addEventListener('click', function () { navigateTab(tabObj.id, q.url); });
+        grid.appendChild(chip);
+      });
+      card.appendChild(grid);
+      card.appendChild(el('div', '', 'extos-start-note',
+        'Links opened in a new tab automatically route here while CAPTURE is ON. Press Esc to jump back to Split View.'));
+      tabObj.pane.appendChild(card);
+      setTimeout(function () { try { inp.focus(); } catch (e) {} }, 20);
+    }
+
+    function attachFrameHooks(tabObj) {
+      if (!tabObj || !tabObj.frame) return;
+      tabObj.frame.addEventListener('load', function () {
+        try {
+          var fdoc = tabObj.frame.contentDocument;
+          var fwin = tabObj.frame.contentWindow;
+          if (fdoc) {
+            if (fdoc.title) {
+              tabObj.title = fdoc.title;
+              renderTabStrip();
+            }
+            if (fwin && fwin.location && isInterceptableUrl(fwin.location.href)) {
+              tabObj.url = fwin.location.href;
+              renderTabStrip();
+            }
+            hookDocument(fdoc, fwin);
+          }
+        } catch (e) {}
+      });
+    }
+
+    function navigateTab(id, url) {
+      var tabObj = null;
+      for (var i = 0; i < tabs.length; i++) {
+        if (tabs[i].id === id) { tabObj = tabs[i]; break; }
+      }
+      if (!tabObj) return;
+      tabObj.url = url;
+      tabObj.title = labelFromUrl(url);
+      tabObj.pane.classList.remove('is-start');
+      if (!tabObj.frame) {
+        tabObj.pane.textContent = '';
+        var f = document.createElement('iframe');
+        f.className = 'extos-tab-frame';
+        f.setAttribute('allow', 'clipboard-read; clipboard-write; microphone; camera; fullscreen; autoplay; display-capture');
+        f.setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
+        tabObj.frame = f;
+        tabObj.pane.appendChild(f);
+        attachFrameHooks(tabObj);
+      }
+      loadUrlIntoFrame(tabObj.frame, url);
+      renderTabStrip();
+    }
+
+    function activateTab(id) {
+      activeTabId = id;
+      tabs.forEach(function (t) {
+        t.pane.classList.toggle('active', t.id === activeTabId);
+      });
+      setOverlayOpen(true);
+      renderTabStrip();
+    }
+
+    function openTab(url, title) {
+      ensureOverlay();
+      var cleanUrl = String(url || '').trim();
+      if (cleanUrl && cleanUrl === lastOpenUrl && (Date.now() - lastOpenAt) < 250) {
+        return getActiveTab();
+      }
+      if (cleanUrl) {
+        lastOpenUrl = cleanUrl;
+        lastOpenAt = Date.now();
+      }
+
+      var id = 'exttab-' + (nextTabSeq++);
+      var pane = el('div', '', 'extos-tab-pane');
+      viewportEl.appendChild(pane);
+      var tabObj = {
+        id: id,
+        url: cleanUrl,
+        title: title || labelFromUrl(cleanUrl),
+        pane: pane,
+        frame: null
+      };
+      tabs.push(tabObj);
+
+      if (cleanUrl) {
+        navigateTab(id, cleanUrl);
+      } else {
+        buildStartPane(tabObj);
+      }
+      activateTab(id);
+      return tabObj;
+    }
+
+    function closeTab(id) {
+      var idx = -1;
+      for (var i = 0; i < tabs.length; i++) {
+        if (tabs[i].id === id) { idx = i; break; }
+      }
+      if (idx < 0) return;
+      var removed = tabs.splice(idx, 1)[0];
+      if (removed && removed.pane && removed.pane.parentNode) removed.pane.parentNode.removeChild(removed.pane);
+
+      if (!tabs.length) {
+        activeTabId = null;
+        setOverlayOpen(false);
+        renderTabStrip();
+        return;
+      }
+      if (activeTabId === id) {
+        var next = tabs[Math.min(idx, tabs.length - 1)];
+        activateTab(next.id);
+      } else {
+        renderTabStrip();
+      }
+    }
+
+    function closeAllTabs() {
+      tabs.forEach(function (t) {
+        if (t.pane && t.pane.parentNode) t.pane.parentNode.removeChild(t.pane);
+      });
+      tabs = [];
+      activeTabId = null;
+      setOverlayOpen(false);
+      renderTabStrip();
+    }
+
+    function openInChromeTab(url) {
+      if (!url) return;
+      bypassUntil = Date.now() + 2500;
+      if (window.chrome && chrome.tabs && typeof chrome.tabs.create === 'function') {
+        try {
+          chrome.tabs.create({ url: url });
+          return;
+        } catch (e) {}
+      }
+      if (nativeWindowOpen) nativeWindowOpen(url, '_blank', 'noopener');
+    }
+
+    function toggleCapture() {
+      captureEnabled = !captureEnabled;
+      try { localStorage.setItem(LS_CAPTURE_KEY, captureEnabled ? '1' : '0'); } catch (e) {}
+      syncDockBtn();
+      toast(captureEnabled ? 'New tabs now open inside EXTOS' : 'New tabs now open in Chrome');
+    }
+
+    function toggleOverlay() {
+      if (overlayOpen) {
+        setOverlayOpen(false);
+      } else if (tabs.length) {
+        setOverlayOpen(true);
+      } else {
+        openTab('', 'New Tab');
+      }
+    }
+
+    function claimChromeTab(tabId, url, title, tabWindowId) {
+      if (!captureEnabled || Date.now() < bypassUntil) return;
+      if (!isInterceptableUrl(url)) return;
+      if (claimedTabs[tabId]) return;
+      claimedTabs[tabId] = Date.now();
+      Object.keys(claimedTabs).forEach(function (k) {
+        if (Date.now() - claimedTabs[k] > 15000) delete claimedTabs[k];
+      });
+      if (pendingTabs[tabId]) {
+        clearTimeout(pendingTabs[tabId]);
+        delete pendingTabs[tabId];
+      }
+
+      openTab(url, title || '');
+
+      if (window.chrome && chrome.tabs) {
+        if (typeof chrome.tabs.remove === 'function') {
+          try {
+            chrome.tabs.remove(tabId, function () { void (chrome.runtime && chrome.runtime.lastError); });
+          } catch (e) {}
+        }
+        if (myTabId != null && typeof chrome.tabs.update === 'function') {
+          try {
+            chrome.tabs.update(myTabId, { active: true }, function () { void (chrome.runtime && chrome.runtime.lastError); });
+          } catch (e2) {}
+        }
+        if (myWindowId != null && tabWindowId != null && tabWindowId !== myWindowId &&
+            chrome.windows && typeof chrome.windows.update === 'function') {
+          try {
+            chrome.windows.update(myWindowId, { focused: true }, function () { void (chrome.runtime && chrome.runtime.lastError); });
+          } catch (e3) {}
+        }
+      }
+    }
+
+    function resolveMyTabId() {
+      if (!window.chrome || !chrome.tabs) return;
+      if (typeof chrome.tabs.getCurrent === 'function') {
+        try {
+          chrome.tabs.getCurrent(function (t) {
+            if (t && t.id != null) {
+              myTabId = t.id;
+              myWindowId = t.windowId;
+              return;
+            }
+            if (typeof chrome.tabs.query === 'function') {
+              try {
+                chrome.tabs.query({ active: true, currentWindow: true }, function (arr) {
+                  if (arr && arr[0] && arr[0].id != null) {
+                    myTabId = arr[0].id;
+                    myWindowId = arr[0].windowId;
+                  }
+                });
+              } catch (e2) {}
+            }
+          });
+        } catch (e) {}
+      }
+    }
+
+    function setupChromeInterceptors() {
+      if (!window.chrome) return;
+      resolveMyTabId();
+
+      if (chrome.webNavigation && chrome.webNavigation.onCreatedNavigationTarget &&
+          typeof chrome.webNavigation.onCreatedNavigationTarget.addListener === 'function') {
+        chrome.webNavigation.onCreatedNavigationTarget.addListener(function (details) {
+          if (!captureEnabled || Date.now() < bypassUntil || !details) return;
+          if (myTabId != null && details.sourceTabId === myTabId && isInterceptableUrl(details.url)) {
+            claimChromeTab(details.tabId, details.url, '', null);
+          }
+        });
+      }
+
+      if (chrome.tabs && chrome.tabs.onCreated && typeof chrome.tabs.onCreated.addListener === 'function') {
+        chrome.tabs.onCreated.addListener(function (tab) {
+          if (!captureEnabled || Date.now() < bypassUntil || !tab) return;
+          if (myTabId == null) { resolveMyTabId(); return; }
+          if (tab.id === myTabId || tab.openerTabId !== myTabId) return;
+          var url = tab.pendingUrl || tab.url || '';
+          if (isInterceptableUrl(url)) {
+            claimChromeTab(tab.id, url, tab.title || '', tab.windowId);
+          } else if (!url || url === 'about:blank') {
+            pendingTabs[tab.id] = setTimeout(function () { delete pendingTabs[tab.id]; }, 3500);
+          }
+        });
+      }
+
+      if (chrome.tabs && chrome.tabs.onUpdated && typeof chrome.tabs.onUpdated.addListener === 'function') {
+        chrome.tabs.onUpdated.addListener(function (tabId, changeInfo, tab) {
+          if (!pendingTabs[tabId]) return;
+          var url = (changeInfo && changeInfo.url) || (tab && (tab.pendingUrl || tab.url)) || '';
+          if (!url || url === 'about:blank') return;
+          if (isInterceptableUrl(url)) {
+            claimChromeTab(tabId, url, (tab && tab.title) || '', tab ? tab.windowId : null);
+          } else {
+            clearTimeout(pendingTabs[tabId]);
+            delete pendingTabs[tabId];
+          }
+        });
+      }
+
+      if (chrome.tabs && chrome.tabs.onRemoved && typeof chrome.tabs.onRemoved.addListener === 'function') {
+        chrome.tabs.onRemoved.addListener(function (tabId) {
+          if (pendingTabs[tabId]) {
+            clearTimeout(pendingTabs[tabId]);
+            delete pendingTabs[tabId];
+          }
+        });
+      }
+    }
+
+    function hookDocument(doc, win) {
+      if (!doc || doc.__extosTabHooked) return;
+      doc.__extosTabHooked = true;
+
+      function findAnchor(target) {
+        return target && typeof target.closest === 'function' ? target.closest('a[href], area[href]') : null;
+      }
+
+      doc.addEventListener('click', function (ev) {
+        if (!captureEnabled || ev.defaultPrevented || ev.button !== 0) return;
+        var a = findAnchor(ev.target);
+        if (!a || a.hasAttribute('download') || a.getAttribute('data-extos-native') === '1') return;
+        var raw = (a.getAttribute('href') || '').trim();
+        if (!raw || raw.charAt(0) === '#' || /^(javascript|mailto|tel):/i.test(raw)) return;
+        var tgt = String(a.getAttribute('target') || '').trim().toLowerCase();
+        var wantsNew = (tgt && tgt !== '_self' && tgt !== '_parent' && tgt !== '_top') ||
+          ev.ctrlKey || ev.metaKey || ev.shiftKey;
+        if (!wantsNew) return;
+        var href = a.href;
+        if (!isInterceptableUrl(href)) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        openTab(href, (a.textContent || '').trim());
+      }, true);
+
+      doc.addEventListener('auxclick', function (ev) {
+        if (!captureEnabled || ev.defaultPrevented || ev.button !== 1) return;
+        var a = findAnchor(ev.target);
+        if (!a || a.hasAttribute('download') || a.getAttribute('data-extos-native') === '1') return;
+        var href = a.href;
+        if (!isInterceptableUrl(href)) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        openTab(href, (a.textContent || '').trim());
+      }, true);
+
+      if (win && typeof win.open === 'function' && !win.__extosOpenHooked) {
+        var origOpen = win.open.bind(win);
+        win.__extosOpenHooked = true;
+        win.open = function (url, target, features) {
+          if (!captureEnabled || Date.now() < bypassUntil) {
+            return origOpen(url, target, features);
+          }
+          var raw = url == null ? '' : String(url).trim();
+          if (!raw || raw === 'about:blank') {
+            bypassUntil = Date.now() + 1200;
+            return origOpen(url, target, features);
+          }
+          var resolved = '';
+          try { resolved = new URL(raw, win.location.href).href; } catch (e) { resolved = raw; }
+          if (isInterceptableUrl(resolved)) {
+            var created = openTab(resolved);
+            return (created && created.frame && created.frame.contentWindow) || {
+              closed: false,
+              focus: function () { if (created) activateTab(created.id); },
+              close: function () { if (created) closeTab(created.id); }
+            };
+          }
+          return origOpen(url, target, features);
+        };
+      }
+    }
+
+    hookDocument(document, window);
+    setupChromeInterceptors();
+
+    window.addEventListener('message', function (ev) {
+      var d = ev && ev.data;
+      if (!d || typeof d !== 'object') return;
+      var u = d.openInExtosTab || d.extosOpenUrl;
+      if (u && isInterceptableUrl(u)) openTab(u, d.title || '');
+    });
+
+    document.addEventListener('keydown', function (ev) {
+      if (ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey) {
+        var k = ev.key.toLowerCase();
+        if (k === 't') {
+          ev.preventDefault();
+          openTab('', 'New Tab');
+          return;
+        }
+        if (k === 'w' && overlayOpen && activeTabId) {
+          ev.preventDefault();
+          closeTab(activeTabId);
+          return;
+        }
+      }
+      if (ev.key === 'Escape' && overlayOpen) {
+        var lsOv = document.getElementById('ls-overlay');
+        if (lsOv && lsOv.classList.contains('open')) return;
+        ev.preventDefault();
+        setOverlayOpen(false);
+      }
+    });
+
+    window.ExtosTabs = {
+      open: openTab,
+      close: closeTab,
+      closeAll: closeAllTabs,
+      toggleOverlay: toggleOverlay,
+      toggleCapture: toggleCapture,
+      setOverlayOpen: setOverlayOpen,
+      syncDockBtn: syncDockBtn,
+      isCaptureEnabled: function () { return captureEnabled; },
+      getTabs: function () { return tabs.map(function (t) { return { id: t.id, url: t.url, title: t.title }; }); }
+    };
   })();
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountHud);
